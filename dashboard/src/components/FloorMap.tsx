@@ -1,9 +1,9 @@
 import { useMemo } from 'react'
 import type { Layout, Snapshot } from '@/lib/api'
+import { floorGeometry, placeWorkers, stopSets, ZONE_COLOR } from '@/lib/floor'
 import { WORKER_COLOR } from '@/lib/status'
 
 const PAD = 6.5
-const ZONE_FILL: Record<string, string> = { A: '#3b82f6', B: '#8b5cf6', C: '#10b981', D: '#f59e0b' }
 
 type Props = {
   layout: Layout
@@ -14,53 +14,14 @@ type Props = {
 
 /** The warehouse in metres: zones, aisles, hubs, packing, and workers where the simulator puts them. */
 export function FloorMap({ layout, snap, selected, onSelect }: Props) {
-  const geo = useMemo(() => {
-    const at = new Map(layout.locations.map((l) => [l.location_id, l]))
-    const xs = layout.locations.map((l) => l.x)
-    const ys = layout.locations.map((l) => l.y)
-    const box = { x0: Math.min(...xs) - PAD, y0: Math.min(...ys) - PAD, x1: Math.max(...xs) + PAD, y1: Math.max(...ys) + PAD }
-    const zones = layout.zones.map(({ zone_id }) => {
-      const own = layout.locations.filter((l) => l.zone_id === zone_id && l.type !== 'PACKING')
-      const zx = own.map((l) => l.x)
-      const zy = own.map((l) => l.y)
-      return { id: zone_id, x0: Math.min(...zx) - 3, y0: Math.min(...zy) - 3, x1: Math.max(...zx) + 3, y1: Math.max(...zy) + 3 }
-    })
-    const seen = new Set<string>()
-    const edges = layout.edges.filter((e) => {
-      const k = [e.from_node, e.to_node].sort().join('|')
-      if (seen.has(k) || !at.has(e.from_node) || !at.has(e.to_node)) return false
-      seen.add(k)
-      return true
-    })
-    return { at, box, zones, edges }
-  }, [layout])
+  const geo = useMemo(() => floorGeometry(layout, PAD), [layout])
 
-  const stopped = useMemo(() => {
-    const s = { all: false, zones: new Set<string>(), aisles: new Set<string>(), workers: new Set<string>() }
-    for (const st of snap.stops) {
-      if (st.scope === 'ALL') s.all = true
-      else if (st.scope === 'ZONE' && st.target) s.zones.add(st.target)
-      else if (st.scope === 'AISLE' && st.target) s.aisles.add(st.target)
-      else if (st.scope === 'RESOURCE' && st.target) s.workers.add(st.target)
-    }
-    return s
-  }, [snap.stops])
+  const stopped = useMemo(() => stopSets(snap.stops), [snap.stops])
 
   const congested = useMemo(() => new Set(snap.zones.flatMap((z) => z.congested)), [snap.zones])
   const zoneAlive = useMemo(() => new Map(snap.zones.map((z) => [z.zone, z])), [snap.zones])
 
-  // Workers on the same node are fanned out so each stays visible.
-  const placed = useMemo(() => {
-    const groups = new Map<string, number>()
-    return snap.workers.map((w) => {
-      const key = `${w.x.toFixed(1)},${w.y.toFixed(1)}`
-      const i = groups.get(key) ?? 0
-      groups.set(key, i + 1)
-      const ring = i === 0 ? 0 : 1.6 + Math.floor((i - 1) / 6) * 1.4
-      const a = ((i - 1) % 6) * (Math.PI / 3) + Math.PI / 6
-      return { w, x: w.x + ring * Math.cos(a), y: w.y + ring * Math.sin(a) }
-    })
-  }, [snap.workers])
+  const placed = useMemo(() => placeWorkers(snap.workers), [snap.workers])
 
   const { box, zones, edges, at } = geo
   const W = box.x1 - box.x0
@@ -85,8 +46,8 @@ export function FloorMap({ layout, snap, selected, onSelect }: Props) {
         return (
           <g key={z.id}>
             <rect x={z.x0} y={z.y0} width={z.x1 - z.x0} height={z.y1 - z.y0} rx={1.2}
-                  fill={ZONE_FILL[z.id] ?? '#888'} fillOpacity={view && !view.alive ? 0.03 : 0.08}
-                  stroke={isStopped ? '#ef4444' : ZONE_FILL[z.id]} strokeOpacity={isStopped ? 1 : 0.4}
+                  fill={ZONE_COLOR[z.id] ?? '#888'} fillOpacity={view && !view.alive ? 0.03 : 0.08}
+                  stroke={isStopped ? '#ef4444' : ZONE_COLOR[z.id]} strokeOpacity={isStopped ? 1 : 0.4}
                   strokeWidth={isStopped ? 0.45 : 0.15} strokeDasharray={view && !view.alive ? '0.8 0.6' : undefined} />
             <text x={z.x1 - 0.8} y={z.y0 > (box.y0 + box.y1) / 2 ? z.y1 + 2.4 : z.y0 - 0.8} textAnchor="end" className="fill-foreground" fontSize={1.9}
                   fontWeight={600} opacity={0.75}>

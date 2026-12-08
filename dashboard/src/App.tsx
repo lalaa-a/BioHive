@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import { useTheme } from 'next-themes'
 import { Database, Hexagon, Moon, Network, OctagonX, Pause, Play, ShieldCheck, StepForward, Sun } from 'lucide-react'
 import { ControlsPanel, useAction } from '@/components/ControlsPanel'
@@ -14,6 +14,7 @@ import { Card } from '@/components/ui/card'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+const Floor3D = lazy(() => import('@/components/Floor3D'))
 import { api, fmtTime, useLayout, useSnapshot, useStream, type Snapshot } from '@/lib/api'
 import { cn } from '@/lib/utils'
 
@@ -24,6 +25,8 @@ export default function App() {
   const layoutQ = useLayout()
   const stream = useStream()
   const [selected, setSelected] = useState<string | null>(null)
+  const [view, setView] = useState<'2d' | '3d'>(() => (localStorage.getItem('biohive.view') === '3d' ? '3d' : '2d'))
+  const chooseView = (v: '2d' | '3d') => { setView(v); localStorage.setItem('biohive.view', v) }
   const snap = snapQ.data
   const layout = layoutQ.data
 
@@ -56,12 +59,26 @@ export default function App() {
       <main className="grid min-h-0 flex-1 gap-3 p-3 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]">
         <Card className="flex min-h-[320px] flex-col gap-2 p-3">
           <div className="flex items-center justify-between gap-2">
-            <h2 className="text-sm font-semibold">Floor</h2>
+            <div className="flex items-center gap-2">
+              <h2 className="text-sm font-semibold">Floor</h2>
+              <ToggleGroup type="single" variant="outline" size="sm" value={view} aria-label="Floor view"
+                           onValueChange={(v) => v && chooseView(v as '2d' | '3d')}>
+                <ToggleGroupItem value="2d" className="px-2 text-xs">2D</ToggleGroupItem>
+                <ToggleGroupItem value="3d" className="px-2 text-xs">3D</ToggleGroupItem>
+              </ToggleGroup>
+            </div>
             <MapLegend />
           </div>
-          <div className="min-h-0 flex-1">
-            <FloorMap layout={layout} snap={snap} selected={selected}
-                      onSelect={(id) => setSelected(id === selected ? null : id)} />
+          <div className="relative min-h-0 flex-1 overflow-hidden rounded-md">
+            {view === '2d' ? (
+              <FloorMap layout={layout} snap={snap} selected={selected}
+                        onSelect={(id) => setSelected(id === selected ? null : id)} />
+            ) : (
+              <Suspense fallback={<div className="flex h-full items-center justify-center text-sm text-muted-foreground">Loading 3D…</div>}>
+                <Floor3D layout={layout} snap={snap} selected={selected}
+                         onSelect={(id) => setSelected(id === selected ? null : id)} />
+              </Suspense>
+            )}
           </div>
           <div className="min-h-10 rounded-md border bg-muted/30 px-3 py-2 font-mono text-xs">
             {sel ? (
@@ -77,7 +94,7 @@ export default function App() {
                 {selAisle.forced ? ' · congestion forced' : ''}
               </span>
             ) : (
-              <span className="text-muted-foreground">Click a worker or an aisle for details.</span>
+              <span className="text-muted-foreground">Click a worker or an aisle for details.{view === '3d' ? ' Drag to orbit, scroll to zoom, right-drag to pan.' : ''}</span>
             )}
           </div>
         </Card>
