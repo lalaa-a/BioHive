@@ -26,7 +26,7 @@ It contains:
 
 ```bash
 pip install -r requirements.txt
-python -m pytest -q                         # 157 pass; 46 Postgres and MQTT tests skip without their servers
+python -m pytest -q                         # 169 pass; 46 Postgres and MQTT tests skip without their servers
 python run_demo.py                          # ORD-1024 through zones A, C and D
 python run_demo.py --scenario workload-spike --decisions     # contract net, with every decision explained
 python run_demo.py --list                   # all 19 scenarios
@@ -50,8 +50,18 @@ With PostgreSQL and Mosquitto running (`docker compose up -d`):
 
 ```bash
 BIOHIVE_PG_URL=postgresql://biohive:biohive@localhost:5432/biohive \
-BIOHIVE_MQTT=localhost:1883 python -m pytest -q          # all 203 tests, the ledger tests on both databases
+BIOHIVE_MQTT=localhost:1883 python -m pytest -q          # all 215 tests, the ledger tests on both databases
 ```
+
+## Dashboard
+
+```bash
+(cd dashboard && npm install && npm run build)  # build first: the API serves dashboard/dist if it exists at start
+uvicorn biohive_api.server:app --port 8000      # runs the simulation in real time; open http://localhost:8000
+```
+
+The dashboard shows the floor, orders, tasks, zones, the bus and agent decisions, and lets an operator submit
+orders, inject faults and send safety stops. See [dashboard/README.md](dashboard/README.md).
 
 ## How it fits together
 
