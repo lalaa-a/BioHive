@@ -402,6 +402,20 @@
     "high": null,
     "note": "deposit weight of movers that had to wait to enter an aisle (S1)"
   },
+  "field_yield_gain": {
+    "default": 2.0,
+    "tunable": false,
+    "low": null,
+    "high": null,
+    "note": "yield evidence = min(1, gain x yields in the window / aisle capacity) (S1)"
+  },
+  "stock_belief_half_life_s": {
+    "default": 60.0,
+    "tunable": false,
+    "low": null,
+    "high": null,
+    "note": "confidence half-life of the stock:<sku>@<zone> belief (S4)"
+  },
   "wait_target_s": {
     "default": 60.0,
     "tunable": false,

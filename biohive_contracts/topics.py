@@ -16,7 +16,8 @@ biohive/
   resources/<R>/commands    AWARD, BID_LOST for R
   resources/<R>/progress    TASK_PROGRESS, LEASE_RENEWED, RESOURCE_HEARTBEAT
   movement/{routes,intent,alerts}
-  safety                    SAFETY_STOP / SAFETY_CLEAR (active stop retained)
+  safety/<scope>-<target>   SAFETY_STOP / SAFETY_CLEAR, one retained message per target (e.g. safety/AISLE-C-04,
+                            safety/ALL-all); a CLEAR replaces the retained STOP for the same target
   decisions/<agent_id>      DECISION_RECORD (QoS 0)
   agents/<agent_id>/heartbeat
   sim                       SIM_COMMAND
@@ -46,7 +47,7 @@ GLOBAL_CONFIG = _t("global", "config")
 MOVEMENT_ROUTES = _t("movement", "routes")
 MOVEMENT_INTENT = _t("movement", "intent")
 MOVEMENT_ALERTS = _t("movement", "alerts")
-SAFETY = _t("safety")
+SAFETY_ROOT = _t("safety")
 SIM = _t("sim")
 
 
@@ -67,6 +68,16 @@ def decisions(agent_id: str) -> str:
     return _t("decisions", agent_id)
 
 
+def safety_key(payload: dict) -> str:
+    """Retained key per stop target: <scope>-<target>, or <scope>-all when there is no target.
+    Stops for different targets must not replace each other's retained message."""
+    return f"{payload.get('scope', 'ALL')}-{payload.get('target') or 'all'}"
+
+
+def safety(key: str) -> str:
+    return _t("safety", key)
+
+
 def agent_heartbeat(agent_id: str) -> str:
     return _t("agents", agent_id, "heartbeat")
 
@@ -83,6 +94,7 @@ ALL_RESOURCE_PROGRESS = _t("resources", "+", "progress")
 ALL_RESOURCE_COMMANDS = _t("resources", "+", "commands")
 ALL_DECISIONS = _t("decisions", "+")
 ALL_HEARTBEATS = _t("agents", "+", "heartbeat")
+ALL_SAFETY = _t("safety", "+")
 EVERYTHING = _t("#")
 
 SIGNAL_EVENTS = {
@@ -152,11 +164,11 @@ _FIXED = {
     Event.MOVEMENT_INTENT: MOVEMENT_INTENT,
     Event.MOVEMENT_ALERT: MOVEMENT_ALERTS,
     Event.DEADLOCK_RESOLVED: MOVEMENT_ALERTS,
-    Event.SAFETY_STOP: SAFETY,
-    Event.SAFETY_CLEAR: SAFETY,
     Event.SIM_COMMAND: SIM,
 }
 
+
+SAFETY_EVENTS = {Event.SAFETY_STOP, Event.SAFETY_CLEAR}
 
 _SIGNAL_FAMILY = {"CONGESTION": "congestion", "CONGESTION_CLEARED": "congestion",
                   "WORKLOAD_SPIKE": "workload", "WORKLOAD_NORMAL": "workload"}
@@ -198,6 +210,8 @@ def topic_for(event: Event | str, payload: Optional[dict] = None, zone: ZoneId |
         if not wid:
             raise ValueError(f"{event} needs payload.worker_id")
         return resource_topic(wid, _RESOURCE_LEAF[event])
+    if event in SAFETY_EVENTS:
+        return safety(safety_key(payload))
     if event == Event.DECISION_RECORD:
         return decisions(payload.get("agent", "unknown"))
     if event == Event.AGENT_HEARTBEAT:
@@ -246,7 +260,7 @@ TTL_S = {
     Event.AISLE_BLOCKED: 300,
     Event.EQUIPMENT_FAILURE: 300,
     Event.LOW_STOCK: 300,
-    Event.SAFETY_STOP: 3600,
+    Event.SAFETY_STOP: 30 * 86400,     # stays until a SAFETY_CLEAR replaces it; 30 days is only the MQTT 5 cap
     Event.SAFETY_CLEAR: 60,
     Event.CONFIG_UPDATED: 86400,
     Event.SYSTEM_STATUS: 30,

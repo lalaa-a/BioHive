@@ -1,5 +1,5 @@
 {
-  "topic": "biohive/safety",
+  "topic": "biohive/safety/AISLE-C-04",
   "envelope": {
     "message_id": "MSG-FIXTURE-SAFETY_STOP",
     "correlation_id": null,
@@ -7,8 +7,8 @@
     "event": "SAFETY_STOP",
     "sender": "safety-layer",
     "sim_time": 120.0,
-    "expires_at_sim": 3720.0,
-    "timestamp": "2026-12-06T05:23:22.044277Z",
+    "expires_at_sim": 2592120.0,
+    "timestamp": "2026-12-08T13:35:55.145175Z",
     "schema_version": 2,
     "payload": {
       "scope": "AISLE",

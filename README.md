@@ -14,7 +14,7 @@ It contains:
 - **`schema.sql`, `seed.py`** – one database schema for both SQLite and PostgreSQL, plus the demo warehouse.
 - **`run_demo.py`, `run_eval.py`, `tune.py`, `export.py`** – a timeline viewer, the evaluation runner (with confidence intervals and ablations), offline Optuna tuning, and a script that regenerates fixtures and schemas.
 - **`docs/member1_decisions.md`** – every Member 1 design decision and why; **`results/`** – saved evaluation tables.
-- **`tests/`** – 183 tests (143 run anywhere; the other 40 need PostgreSQL or an MQTT broker):
+- **`tests/`** – 196 tests (152 run anywhere; the other 44 need PostgreSQL or an MQTT broker):
   - contract tests
   - ledger tests (on SQLite, and on PostgreSQL when it is available)
   - property-based tests
@@ -26,10 +26,10 @@ It contains:
 
 ```bash
 pip install -r requirements.txt
-python -m pytest -q                         # 143 pass; 40 Postgres and MQTT tests skip without their servers
+python -m pytest -q                         # 152 pass; 44 Postgres and MQTT tests skip without their servers
 python run_demo.py                          # ORD-1024 through zones A, C and D
 python run_demo.py --scenario workload-spike --decisions     # contract net, with every decision explained
-python run_demo.py --list                   # all 18 scenarios
+python run_demo.py --list                   # all 19 scenarios
 python run_eval.py --seeds 10               # BIO-HIVE vs B1 / B2 / B3, mean +/- 95 % CI
 python run_eval.py --ablations --jobs 8     # BIO-HIVE with one mechanism off at a time
 python run_eval.py --profile tuned-v1       # every run uses config/profiles/tuned-v1.json
@@ -50,7 +50,7 @@ With PostgreSQL and Mosquitto running (`docker compose up -d`):
 
 ```bash
 BIOHIVE_PG_URL=postgresql://biohive:biohive@localhost:5432/biohive \
-BIOHIVE_MQTT=localhost:1883 python -m pytest -q          # all 183 tests, the ledger tests on both databases
+BIOHIVE_MQTT=localhost:1883 python -m pytest -q          # all 196 tests, the ledger tests on both databases
 ```
 
 ## How it fits together
@@ -87,8 +87,8 @@ BIOHIVE_MQTT=localhost:1883 python -m pytest -q          # all 183 tests, the le
 | 12 Recovery | Ledger leases, custody, facts, outage grace | Coordinator, zone, worker, ledger and message-loss scenarios |
 | 13 Communication | `bus.py`, `mqtt_bus.py`, `topics.py` | In-memory with faults; real MQTT 5 tested against Mosquitto |
 | 14 Database | `schema.sql`, `db.py` | SQLite and PostgreSQL 16, both tested |
-| 16 Safety | `ledger.hold_for_safety / resume_after_safety`, blocked aisles | Ledger side only (see below) |
-| 17 Simulation | `sim.py`, `scenarios.py` | Deterministic per seed, 18 scenarios, fault injection, star or loops layout |
+| 16 Safety | `safety.py`, `ledger.safety_stop / safety_clear / apply_safety` | Operator stops per target (ALL, ZONE, AISLE, RESOURCE): stored in `safety_stops`, reservations refused, leased tasks ON_HOLD, workers halt, stopped aisles closed to routing. No hazard sensors yet |
+| 17 Simulation | `sim.py`, `scenarios.py` | Deterministic per seed, 19 scenarios, fault injection, star or loops layout |
 | 19 Config | `config.py` | Defaults, bounds, tunable flags, per-zone overrides |
 | 21 Analytics | `kpis.py`, `invariants.py`, `run_eval.py` | KPIs, runtime invariants, CIs, Mann-Whitney |
 | 22 Baselines | `baselines.py` | B1 greedy, B2 Hungarian with the same cost, B3 no cooperation |
@@ -101,7 +101,7 @@ BIOHIVE_MQTT=localhost:1883 python -m pytest -q          # all 183 tests, the le
 These parts of the spec have contracts, tables or configuration keys, but no working behaviour in the reference agents:
 
 - **Space-time reservations, deadlock detection and movement intent (08).** Movers follow congestion-aware shortest paths, and aisle occupancy is counted. Invariant 5 (no two movers in one slot) is therefore not checked.
-- **Safety Layer as an agent (16).** The ledger supports ON_HOLD and resuming with a paused lease, and blocked aisles reroute movers. But no agent publishes SAFETY_STOP yet.
+- **Safety sensors (16).** Stops come from an operator (`Simulation.safety_stop`, or SAFETY_STOP from the dashboard). Nothing detects a hazard and raises a stop by itself.
 - **Mode B as separate processes.** Every message can go through a real Mosquitto broker (`Simulation(mqtt=...)`), but all agents still run in one process on the sim clock. The next step is one launcher per agent, a scaled real-time clock and PostgreSQL.
 - **Multi-line tasks.** A task is still one order line; batching groups tasks, it does not merge them.
 - **Dashboard (15), API gateway (18), Security (20).** The JSON Schemas in `schemas/` are ready for generating TypeScript types, and `deploy/acl.conf` holds the per-agent topic ACLs.
@@ -144,6 +144,7 @@ The saved tables and a written summary are in [results/README.md](results/README
 | `test_signalling.py` | The field rises and decays, no flapping, dwell, quorum (three cases), refresh for a late subscriber, LOW_STOCK hysteresis, relevance, a second evidence source, threshold mode flaps more. |
 | `test_allocation.py` | Removal reasons, owner rescoring, tie-breaks, look-ahead (beats a far idle worker; queue and load terms recorded), all eight terms in records, batching limits, 2-opt, expected-gain suppression. |
 | `test_contract_net.py` | One hold per worker across two advertisements, late bids ignored, runner-up after DECLINE, hops → escalation → arbitration re-advertising, overloaded bidders stay silent, fairness counters. |
+| `test_safety.py` | One retained topic per stop target; the ledger refuses covered reservations, holds and resumes leased work, and keeps a hold while another stop still covers it; a stopped zone's worker halts where it stands while other zones finish, with no lease expiry. |
 | `test_zone_recovery.py` | A zone crash during an open advertisement, a held worker, custody and an in-flight CONFIRM. |
 | `test_learning.py` | Estimators, persistence and warm start, travel learning, the seasonal queue forecast, the bandit, the audit registry. |
 

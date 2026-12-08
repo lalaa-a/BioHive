@@ -41,6 +41,7 @@ from biohive_core.ledger import Conflict, Ledger, LedgerError, Rejected
 
 from .learning import ChangeRegistry, EstimatorStore
 from .runtime import Agent
+from .safety import SafetyView
 from .world import World
 
 IDLE, CONFIRMING, TRAVEL, PICK, RETURN, CHARGE = "IDLE", "CONFIRMING", "TRAVEL", "PICK", "RETURN", "CHARGE"
@@ -96,11 +97,16 @@ class ResourceAgent(Agent):
         self.offers: dict[str, tuple[TaskCreated, float]] = {}
         self.theta = {t.value: 0.5 for t in SELF_SELECT_TYPES}
         self._theta_logged = dict(self.theta)
+        self.safety = SafetyView()                      # stops heard on biohive/safety/+ (16)
+        self.task_held = False                          # my task is ON_HOLD in the ledger
+        self._status_before_halt: Optional[WorkerStatus] = None
+        self._since_hold_check = 0.0
 
         self.listen(topics.resource_topic(self.id, "commands"))
         self.listen(topics.ALL_ZONE_SIGNALS)
         self.listen(topics.ALL_ZONE_TASKS)
         self.listen(topics.ALL_ZONE_ASSISTANCE)
+        self.listen(topics.ALL_SAFETY)
         self.on(Event.AWARD, self._on_award)
         self.on(Event.BID_LOST, lambda e, p: None)
         self.on(Event.CONGESTION, self._on_signal)
@@ -110,6 +116,9 @@ class ResourceAgent(Agent):
         self.on(Event.TASK_ACCEPTED, self._on_accepted)
         self.on(Event.WORKER_LOANED, self._on_loaned)
         self.on(Event.WORKER_RETURNED, self._on_returned)
+        self.on(Event.SAFETY_STOP, lambda e, p: self.safety.apply(e.event, p))
+        self.on(Event.SAFETY_CLEAR, lambda e, p: self.safety.apply(e.event, p))
+        self.on(Event.TASK_STATUS, self._on_task_status)
 
     # ------------------------------------------------------------ status messages
     def remaining_s(self) -> float:
@@ -288,7 +297,57 @@ class ResourceAgent(Agent):
             self.zone = self.base_zone()
 
     # ------------------------------------------------------------ tick
+    # ------------------------------------------------------------ safety (16)
+    def _on_task_status(self, env, p) -> None:
+        if self.task is not None and p.task_id == self.task.task_id and p.worker_id == self.id:
+            if p.state.value == "ON_HOLD":
+                self.task_held = True
+            elif p.previous is not None and p.previous.value == "ON_HOLD":
+                self._unhold()
+
+    def _unhold(self) -> None:
+        self.task_held = False
+        self._since_renew = self.cfg["lease_renew_s"]       # renew at once: the resumed lease may be short
+
+    def halt_reason(self) -> Optional[str]:
+        """Why I must not move or pick now, or None. Covers me, where I stand, and where my task is."""
+        if self.task is None:
+            self.task_held = False
+        why = self.safety.blocks(zone=str(self.zone), node=self.node, worker=self.id)
+        if why is None and self.task is not None:
+            why = self.safety.blocks(zone=self.world.zone_of.get(self.task.graph_node), node=self.task.graph_node)
+        return why or ("TASK_ON_HOLD" if self.task_held else None)
+
+    def _check_hold(self, dt: float) -> None:
+        """A lost TASK_STATUS must not leave me halted: ask the ledger every few seconds."""
+        self._since_hold_check += dt
+        if not self.task_held or self._since_hold_check < 5 or not self.ledger.available:
+            return
+        self._since_hold_check = 0.0
+        row = self.ledger.task(self.task.task_id)
+        if not row or row["state"] != "ON_HOLD":
+            self._unhold()
+
     def step(self, dt: float) -> None:
+        why = self.halt_reason()
+        if why:
+            if self.status != WorkerStatus.PAUSED:
+                self._status_before_halt = self.status
+                self.status = WorkerStatus.PAUSED
+                self.stats["safety_halts"] += 1
+                self.publish_status()
+            self._renew(dt)                                 # keep my lease; an ON_HOLD lease is paused anyway
+            self._resend_confirms()
+            if self.phase == CONFIRMING:                    # confirming is a message, not a movement
+                self.timer -= dt
+                if self.timer <= 0:
+                    self._confirm(self.task.task_id, self.reservation, self.owner_zone)
+                    self._start_leg()
+            self._check_hold(dt)
+            return
+        if self.status == WorkerStatus.PAUSED and self._status_before_halt is not None:
+            self.status, self._status_before_halt = self._status_before_halt, None
+            self.publish_status()
         if self.task is not None:
             self.busy_s += dt
         self._replay_facts()
@@ -351,7 +410,7 @@ class ResourceAgent(Agent):
                 self.ledger.renew_lease(t.task_id, self.id, self.clock.now())
             except Rejected:
                 row = self.ledger.task(t.task_id)
-                if not row or row["state"] != "RESERVED" or row["assigned_worker"] != self.id:
+                if not row or row["state"] not in ("RESERVED", "ON_HOLD") or row["assigned_worker"] != self.id:
                     self.batch.remove((t, rsv, owner))
             except LedgerError:
                 pass
@@ -364,6 +423,9 @@ class ResourceAgent(Agent):
             row = self.ledger.task(self.task.task_id)
             if row and row["state"] == "RESERVED" and row["assigned_worker"] == self.id:
                 return                                     # owner has not processed CONFIRM yet
+            if row and row["state"] == "ON_HOLD" and row["assigned_worker"] == self.id:
+                self.task_held = True                      # safety stop: still mine, lease paused
+                return
             self.world.leave_all(self.id)
             self._drop("LEASE_LOST")
         except LedgerError:
@@ -466,6 +528,11 @@ class ResourceAgent(Agent):
                 self.ledger.report_short(t.task_id, self.id, missing, self.clock.now(), key=f"{key}-S")
                 self.world.shortage[(t.sku, t.location_id)] -= missing
         except Rejected as exc:
+            cur = self.ledger.task(t.task_id)
+            if cur and cur["state"] == "ON_HOLD" and cur["assigned_worker"] == self.id:
+                self.task_held = True                     # safety stop arrived before its message: wait
+                self.pick_s = 1.0
+                return
             if "NOT_IN_PROGRESS" in str(exc) and row and row["state"] in ("ACCEPTED", "RESERVED"):
                 self.stats["start_resent"] += 1
                 self._started()                       # STARTED may have been lost: say it again

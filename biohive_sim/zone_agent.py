@@ -193,7 +193,17 @@ class ZoneAgent(Agent):
     def _owned(self) -> list[dict]:
         if self._ledger_ok():
             self._cache = self.ledger.owned_tasks(self.zone.value)
+            self._stops = self.ledger.active_stops()
         return self._cache
+
+    def stopped(self, t: dict) -> Optional[str]:
+        """Key of an active safety stop covering this task's place (16), read from the ledger each tick.
+        The ledger refuses such a reservation anyway; skipping it here avoids futile work and bids."""
+        node = t["graph_node"]
+        for s in getattr(self, "_stops", ()):
+            if self.ledger.stop_covers(s, zone=self.world.zone_of.get(node, t["owner_zone"]), node=node):
+                return s["stop_key"]
+        return None
 
     def local_workers(self) -> list[WorkerStatusMsg]:
         return [w for _, w in sorted(self.workers.items()) if w.zone == self.zone and w.status.value != "OFFLINE"]
@@ -533,7 +543,8 @@ class ZoneAgent(Agent):
         cfg = self.cfg
         grace = cfg["self_select_grace_s"]
         waiting = [t for t in tasks if t["state"] == "AVAILABLE"
-                   and not (t["task_type"] in SELF_SELECT and now - t["created_sim"] < grace)]
+                   and not (t["task_type"] in SELF_SELECT and now - t["created_sim"] < grace)
+                   and not self.stopped(t)]
         waiting.sort(key=lambda t: (-PRIORITY_WEIGHT[Priority(t["priority"])], t["deadline_sim"] or math.inf, t["task_id"]))
         # A backlog larger than the workforce is better served by batches than by one-deep queues:
         # then look-ahead is skipped and the next free worker takes a batch (A1 vs A2).
