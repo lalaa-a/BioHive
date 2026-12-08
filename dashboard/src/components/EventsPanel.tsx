@@ -6,7 +6,7 @@ import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { StateBadge } from '@/components/StateBadge'
-import { fmtTime, useDecisions, type FeedItem } from '@/lib/api'
+import { fmtTime, useDecisions, type Decision, type FeedItem } from '@/lib/api'
 import { cn } from '@/lib/utils'
 
 // Groups of contract events (biohive_contracts.enums.Event).
@@ -112,39 +112,45 @@ export function DecisionsView() {
       <ScrollArea className="min-h-0 flex-1 rounded-md border">
         <ul className="divide-y text-xs">
           {shown.map((d) => (
-            <li key={d.decision_id} className="space-y-1 p-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="font-mono text-muted-foreground">{fmtTime(d.sim_time)}</span>
-                <Badge variant="secondary" className="h-5 font-mono text-[10px]">{d.type}</Badge>
-                <span className="font-mono">{d.agent}</span>→<span className="font-mono">{d.subject}</span>
-                {d.chosen && <span>chose <b className="font-mono">{d.chosen}</b></span>}
-                {d.level && <StateBadge value={d.level} />}
-              </div>
-              {d.reason && <p className="text-muted-foreground">{d.reason}</p>}
-              {!!d.options?.length && (
-                <div className="flex flex-wrap gap-1">
-                  {d.options.slice(0, 6).map((o) => (
-                    <span key={o.option} className={cn('rounded border px-1.5 py-0.5 font-mono text-[10px]',
-                      o.option === d.chosen && 'border-emerald-500 text-emerald-600 dark:text-emerald-400')}>
-                      {o.option} {o.cost_s.toFixed(1)}s
-                    </span>
-                  ))}
-                </div>
-              )}
-              {!!d.removed?.length && (
-                <div className="flex flex-wrap gap-1">
-                  {d.removed.slice(0, 6).map((r) => (
-                    <span key={r.option} className="rounded border border-red-500/40 px-1.5 py-0.5 font-mono text-[10px] text-red-500">
-                      ✕ {r.option}: {r.constraint}
-                    </span>
-                  ))}
-                </div>
-              )}
-            </li>
+            <li key={d.decision_id} className="p-2"><DecisionCard d={d} /></li>
           ))}
           {shown.length === 0 && <li className="p-4 text-center text-muted-foreground">No decisions yet.</li>}
         </ul>
       </ScrollArea>
+    </div>
+  )
+}
+
+export function DecisionCard({ d }: { d: Decision }) {
+  return (
+    <div className="space-y-1 text-xs">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="font-mono text-muted-foreground">{fmtTime(d.sim_time)}</span>
+        <Badge variant="secondary" className="h-5 font-mono text-[10px]">{d.type}</Badge>
+        <span className="font-mono">{d.agent}</span>→<span className="font-mono">{d.subject}</span>
+        {d.chosen && <span>chose <b className="font-mono">{d.chosen}</b></span>}
+        {d.level && <StateBadge value={d.level} />}
+      </div>
+      {d.reason && <p className="text-muted-foreground">{d.reason}</p>}
+      {!!d.options?.length && (
+        <div className="flex flex-wrap gap-1">
+          {d.options.slice(0, 6).map((o) => (
+            <span key={o.option} className={cn('rounded border px-1.5 py-0.5 font-mono text-[10px]',
+              o.option === d.chosen && 'border-emerald-500 text-emerald-600 dark:text-emerald-400')}>
+              {o.option} {o.cost_s.toFixed(1)}s
+            </span>
+          ))}
+        </div>
+      )}
+      {!!d.removed?.length && (
+        <div className="flex flex-wrap gap-1">
+          {d.removed.slice(0, 6).map((r) => (
+            <span key={r.option} className="rounded border border-red-500/40 px-1.5 py-0.5 font-mono text-[10px] text-red-500">
+              ✕ {r.option}: {r.constraint}
+            </span>
+          ))}
+        </div>
+      )}
     </div>
   )
 }

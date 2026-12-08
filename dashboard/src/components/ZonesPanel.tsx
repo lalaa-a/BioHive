@@ -33,7 +33,8 @@ export function ZonesPanel({ snap }: { snap: Snapshot }) {
                 {(stopped.has(z.zone) || all) && <span className="text-xs font-semibold text-red-500">SAFETY STOP</span>}
               </CardTitle>
             </CardHeader>
-            <CardContent className="space-y-2 text-xs">
+            <CardContent className={cn('space-y-2 text-xs', !z.alive && 'opacity-50')}>
+              {!z.alive && <p className="text-[11px] italic">Agent offline: last known values.</p>}
               <Meter value={z.load_now} label="Load now" />
               <Meter value={z.load_60} label="Forecast 60 s" />
               <dl className="grid grid-cols-3 gap-x-2 gap-y-1">

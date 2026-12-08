@@ -4,6 +4,7 @@ import { createColumnHelper } from '@tanstack/react-table'
 import { toast } from 'sonner'
 import { Ban } from 'lucide-react'
 import { DataTable, features, type Columns } from '@/components/DataTable'
+import { DecisionCard } from '@/components/EventsPanel'
 import { StateBadge } from '@/components/StateBadge'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -25,6 +26,7 @@ export function WorkPanel({ snap }: { snap: Snapshot }) {
   const [filter, setFilter] = useState('')
   const [openOnly, setOpenOnly] = useState(true)
   const [taskId, setTaskId] = useState<string | null>(null)
+  const [detailOpen, setDetailOpen] = useState(false)
 
   const orderCols = useMemo<Columns<OrderRow>>(() => oh.columns([
     oh.accessor('order_id', { header: 'Order', cell: (c) => mono(c.getValue()) }),
@@ -85,11 +87,11 @@ export function WorkPanel({ snap }: { snap: Snapshot }) {
           <DataTable data={orders} columns={orderCols} rowId={(o) => o.order_id}
                      initialSort={[{ id: 'arrival_sim', desc: true }]} empty="No orders. Submit one or turn on arrivals." />
         ) : (
-          <DataTable data={tasks} columns={taskCols} rowId={(t) => t.task_id} onRowClick={(t) => setTaskId(t.task_id)}
+          <DataTable data={tasks} columns={taskCols} rowId={(t) => t.task_id} onRowClick={(t) => { setTaskId(t.task_id); setDetailOpen(true) }}
                      selectedId={taskId} initialSort={[{ id: 'task_id', desc: true }]} empty="No tasks." />
         )}
       </ScrollArea>
-      <TaskDialog taskId={taskId} onClose={() => setTaskId(null)} />
+      <TaskDialog taskId={taskId} open={detailOpen} onClose={() => setDetailOpen(false)} />
     </div>
   )
 }
@@ -103,15 +105,16 @@ async function cancel(orderId: string) {
   }
 }
 
-function TaskDialog({ taskId, onClose }: { taskId: string | null; onClose: () => void }) {
+// The task stays set while the dialog closes, so its content does not flash to "Loading…".
+function TaskDialog({ taskId, open, onClose }: { taskId: string | null; open: boolean; onClose: () => void }) {
   const { data } = useQuery({
     queryKey: ['task', taskId],
     queryFn: () => api.task(taskId!),
-    enabled: !!taskId,
-    refetchInterval: 1000,
+    enabled: open && !!taskId,
+    refetchInterval: open ? 1000 : false,
   })
   return (
-    <Dialog open={!!taskId} onOpenChange={(o) => !o && onClose()}>
+    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="max-h-[85vh] sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle className="font-mono">{taskId}</DialogTitle>
@@ -136,9 +139,9 @@ function TaskDialog({ taskId, onClose }: { taskId: string | null; onClose: () =>
             {data.decisions.length === 0 ? (
               <p className="text-xs text-muted-foreground">No decision records for this task.</p>
             ) : (
-              data.decisions.map((d, i) => (
-                <pre key={i} className="mb-2 overflow-x-auto rounded bg-muted p-2 text-[11px]">{JSON.stringify(d, null, 2)}</pre>
-              ))
+              <ul className="divide-y rounded-md border">
+                {data.decisions.map((d) => <li key={d.decision_id} className="p-2"><DecisionCard d={d} /></li>)}
+              </ul>
             )}
           </ScrollArea>
         )}
