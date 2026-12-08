@@ -1,129 +1,111 @@
 # Architecture
 
-Describes the contract on `dev` (v1). For the proposed changes see [v2-direction.md](v2-direction.md).
-
-## Overview
-
-```mermaid
-flowchart LR
-    O[Order intake] --> B((Message broker))
-    Z[Zone agents A-D] <--> B
-    W[Workers and robots] <--> B
-    C[Global coordinator] <--> B
-    U[Dashboard] <--> B
-    O --> D[(Database: authority)]
-    Z --> D
-```
-
-Components never call each other. They publish validated messages and read or write the database.
-Messages and zone caches are copies; the database decides stock and task ownership.
-
-## Warehouse model
-
-Four zones (A to D) in a 2x2 grid. Each has a hub and 4 aisles of 3 racks. One packing station sits
-in the centre. The demo has 12 human workers and 2 robots. Routing uses a graph of hubs, aisles and
-the packing station.
+BioHive v2 is built from three packages. `biohive_contracts` says what is stored and sent,
+`biohive_core` (the Ledger) enforces consistency, and `biohive_sim` holds the agents and the
+simulator. Everything below runs today in mode A: all agents in one process on a simulated clock,
+with an in-memory bus or a real MQTT 5 broker, on SQLite or PostgreSQL 16.
 
 ## Components
 
-Numbers follow the comments in `schema.sql` and `how_it_works.md`.
+```text
+ Global coordinator          Core services                      Dashboard / API   (not built)
+ plans orders into tasks,    orders, lease and hold expiry,     Safety agent      (feat/safety-stop)
+ ranks zones on escalation   worker telemetry, fulfilment
+            \                      |
+ ============ message bus: MQTT 5 topics (in-memory in mode A) ============
+      |              |              |              |
+ Zone agent A   Zone agent B   Zone agent C   Zone agent D    advertise / bid / award between zones
+      |   AWARD down, CONFIRM and TASK_PROGRESS up
+ 16 resource agents: 12 people (W1-W12), 4 robots (R1-R4)
+      |                                                  |
+      +----- Ledger API (one transaction, CAS) <---------+----- zone agents, core services
+                        |
+                 Database: stock, tasks, workers, history
+```
 
-| No. | Component | Responsibility | In the repo today |
-| --- | --- | --- | --- |
-| 01 | Layout | Zones, locations, routing graph | Schema and seed data |
-| 02 | Inventory | Stock reservation and picking | Part of `backend_stub.py` |
-| 03 | Order manager | Validate and store orders | Part of `backend_stub.py` |
-| 04 | Workers | Worker profiles and status | Schema; `sim_worker.py` simulates them |
-| 05 | Zone agent | Own a zone's tasks and workers | `zone_agent_stub.py` |
-| 06 | Signals | Congestion, workload and stock signals | Message models only |
-| 07 | Allocation | Score, advertise, bid, reserve | Local scoring and reserving only |
-| 08 | Movement | Routes and conflicts | Shortest path only (`world.py`) |
-| 09 | Global coordinator | Plan orders across zones | Planning is inside `backend_stub.py` |
-| 10 | Task lifecycle | Legal task changes and history | `state_machine.py`, `taskdb.py` |
-| 11 | Fulfilment | Track order completion | Part of `backend_stub.py` |
-| 15 | Dashboard | Live view and simulation controls | Not built |
-
-## Messaging
-
-Every message is an envelope: `message_id`, `correlation_id`, `event`, `sender`, `timestamp`,
-`expires_at`, `schema_version`, `payload`. The payload is validated against the model for its event.
-Topics start with `biohive/`; worker and signal topics end in a key so each can be retained.
-
-| Class | Example | QoS |
+| Component | Code | Job |
 | --- | --- | --- |
-| Telemetry | `WORKER_LOCATION` | 0 |
-| Normal | `TASK_BID` | 1 |
-| Critical | `TASK_RESERVED`, `SAFETY_STOP` | 2 |
+| Agent runtime | `biohive_sim/runtime.py` | Inbox drained each tick, expired and duplicate messages dropped, safety and ownership first under back-pressure; beliefs with confidence; decision records; snapshots |
+| Zone agent (one per zone) | `zone_agent.py`, `allocation.py`, `contract_net.py`, `signalling.py` | Owns its zone's tasks. Picks the cheapest eligible worker, batches picks, queues look-ahead work, pre-empts for URGENT orders, advertises to neighbours, bids, raises congestion, workload and low-stock signals, takes custody of a silent neighbour's waiting tasks |
+| Resource agent (one per worker or robot) | `resource_agent.py` | Confirms or declines awards, walks a congestion-aware route, picks, renews its lease, queues picks as facts when the database is down, self-selects low-priority work when idle |
+| Core services | `services.py` | Order intake and cancellation, lease and hold expiry each tick, worker telemetry and offline detection, fulfilment, dispatch |
+| Global coordinator | `services.py` | Plans accepted orders into tasks by forecast zone load, sends priority updates, ranks zones when a task is escalated. Never picks workers |
+| Ledger | `biohive_core/ledger.py` | The only writer of shared state |
+| Baselines | `baselines.py` | B1 greedy and B2 Hungarian central controllers with the same cost function; B3 is BioHive without cooperation |
+| Invariant monitor, KPIs | `invariants.py`, `kpis.py` | A run fails on any invariant violation |
 
-Per-event rules, including retain and expiry, are in `topics.py` and `schemas/events.json`.
-Today the broker is the in-memory `InMemoryBus`.
+## The Ledger
+
+Every command runs in one transaction with compare-and-set on version columns. A command that lost a
+race raises `Conflict`; one that breaks a rule raises `Rejected`. Commands that resources send take an
+idempotency key. The database adds its own guards: `CHECK (reserved <= on_hand)`, and unique indexes
+allowing one live task, one open bid hold and one active loan per worker.
+
+Ownership (rule 11): only the owner zone changes its task's state. A resource only confirms its own
+lines (`confirm_line`, `report_short`) and renews its own lease.
+
+## One order
+
+From `python run_demo.py --scenario happy --verbose` (ORD-1024: SKU-101 x2, SKU-205 x1, SKU-310 x3):
+
+| Sim time | What happens |
+| --- | --- |
+| 0 s | Core services validate the order and soft-reserve each SKU |
+| 1 s | The coordinator plans TASK-501 to 503 in zones A, C and D; the Ledger binds stock to a rack |
+| 1 s | Each zone reserves its cheapest worker (10 s lease) and sends AWARD with the whole task |
+| 2 s | Workers CONFIRM; tasks become ACCEPTED with a 30 s lease, renewed every 10 s |
+| 9 to 12 s | Workers report TRAVEL (trains travel estimates) and STARTED; tasks become IN_PROGRESS |
+| 27 to 32 s | `confirm_line` moves stock from rack to tote |
+| 28 to 33 s | Owner zones complete the tasks; stock moves from tote to staging |
+| 35 s | Core services find every pick done in the database; the order is READY_FOR_DISPATCH |
+
+## Cost and cooperation
+
+Allocation cost is in seconds: travel, congestion delay, learned handling time, queue, load and
+battery penalty, from one formula in `scoring.py`, so bids from different zones compare. Hard
+constraints (status, capability, battery, holds) remove candidates first and are recorded.
+
+Contract net: an overloaded or late zone advertises a task to its neighbours, only when they are
+expected to help. A neighbour bids only after placing a hold on one of its workers in the Ledger. The
+owner scores the raw components itself, reserves the winner, sends AWARD and waits for CONFIRM;
+losers get BID_LOST and release their holds. A task that nobody takes is escalated after a hop limit.
 
 ## Task life cycle
 
-```mermaid
-stateDiagram-v2
-    [*] --> CREATED
-    CREATED --> AVAILABLE
-    AVAILABLE --> RESERVED
-    AVAILABLE --> ADVERTISED
-    ADVERTISED --> BIDDING
-    ADVERTISED --> AVAILABLE
-    BIDDING --> RESERVED
-    BIDDING --> AVAILABLE
-    RESERVED --> ACCEPTED
-    RESERVED --> AVAILABLE
-    ACCEPTED --> IN_PROGRESS
-    ACCEPTED --> AVAILABLE
-    IN_PROGRESS --> COMPLETED
-    IN_PROGRESS --> AVAILABLE
+```text
+CREATED -> AVAILABLE -> RESERVED -> ACCEPTED -> IN_PROGRESS -> COMPLETED
+AVAILABLE -> ADVERTISED -> BIDDING -> RESERVED
+RESERVED, ACCEPTED, IN_PROGRESS -> AVAILABLE      lease expired, declined, pre-empted, worker lost
+ACCEPTED, IN_PROGRESS <-> ON_HOLD                  safety stop, lease paused
+any non-final state -> CANCELLED or FAILED
 ```
 
-Every non-final state can also move to `CANCELLED` or `FAILED`. Open the
-[review](architecture-review.md) for known gaps.
+33 legal arrows in `state_machine.py`. A task fails after 3 counted reassignments; a decline or
+pre-emption does not count.
 
-## Order flow in the simulator
+## Failure handling
 
-```mermaid
-sequenceDiagram
-    participant B as Backend stub
-    participant Z as Zone agent
-    participant W as Worker
-    B->>B: reserve stock, create tasks (one transaction)
-    B->>Z: TASK_CREATED
-    B->>W: TASK_CREATED
-    Z->>Z: score workers, reserve (CAS + lease)
-    Z->>W: TASK_RESERVED
-    W->>Z: TASK_ACCEPTED
-    W->>Z: TASK_STATUS (IN_PROGRESS)
-    W->>Z: TASK_COMPLETED
-    Z->>W: TASK_STATUS (completion recorded)
-    B->>B: read completed task, move stock, update order
-```
+| Failure | Response | Scenario |
+| --- | --- | --- |
+| Worker lost mid-pick | Lease expires; the task keeps only the remaining units; a tote-recovery task fetches what was picked | `worker-failure` |
+| Award never answered | Reserved lease expires; after the limit the task fails and its stock is released | `lease-expiry` |
+| Coordinator down | Zones run AUTONOMOUS; new orders wait | `coordinator-failure` |
+| Zone agent down | A neighbour takes custody of its waiting tasks and returns them | `zone-failure` |
+| Database down | Zones DEGRADED; picks queued as facts and replayed once; leases get grace | `database-down` |
+| Lost messages | Agents read the Ledger; reconciliation completes orders | `message-loss` |
+| Rack short | Stock adjusted, rest re-bound elsewhere, cycle count created | `short-pick` |
+| Order cancelled | Unpicked stock released; return-to-stock tasks for picked units | `cancellation` |
 
-The full planned flow, including bidding and congestion, is traced in
-`contracts_data_models/biohive_contracts/how_it_works.md`.
+## Topics
 
-## Allocation score
+`biohive/zones/<Z>/{status,forecast,tasks,advertisements,bids,assistance,inventory,signals/<key>}`,
+`biohive/resources/<R>/{status,location,commands,progress}`, `biohive/global/*`,
+`biohive/movement/*`, `biohive/safety`, `biohive/decisions/<agent>`, `biohive/agents/<agent>/heartbeat`
+and `biohive/sim`. Retained messages always carry an expiry. Per-agent ACLs for a production broker
+are in `deploy/acl.conf`.
 
-`S = wd*D + ww*W + wc*C + wp*P`, lower is better. Terms are distance, workload, congestion and
-suitability, normalised to 0..1. Default weights are 0.35, 0.25, 0.25 and 0.15. The zone agent stub
-sets C and P to 0.
+## Not built
 
-## Consistency and failure handling
-
-| Concern | Mechanism |
-| --- | --- |
-| Over-reserved stock | `CHECK (reserved <= physical)` |
-| Two owners for a task | Unique index on live rows in `task_assignments` |
-| Concurrent task updates | Compare-and-set on `tasks.version` |
-| Worker never accepts | 10 s reservation lease expires; task returns to `AVAILABLE` |
-| Worker goes offline or silent | Lease runs out (30 s once accepted); task is reassigned, excluding that worker |
-| Zone agent restarts | It reads waiting tasks and live leases from the database |
-| Completion message lost | Worker repeats it until the zone agent answers |
-| Task fails or order is cancelled | Backend releases the stock and closes the order |
-| Safety stop | Retained stop; workers halt, leases pause, nothing is allocated there |
-| Repeated reassignment | After 3, the task becomes `FAILED` |
-| Duplicate or stale message | `DuplicateFilter` and `expires_at` |
-
-The design intends zone agents to keep working without the coordinator. This is not yet demonstrated
-by a scenario or test.
+Space-time movement reservations and deadlock detection; agents as separate processes (mode B); a
+Safety agent and hazard detection (in progress on `feat/safety-stop`); multi-line tasks; the
+dashboard, API gateway and broker security. See `README.md`, section "Not implemented yet".
