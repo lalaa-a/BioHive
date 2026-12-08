@@ -1,49 +1,33 @@
 # Tasks
 
-Proposed from gaps in the code; the team has not agreed priorities. Owners follow the table in
-`contracts_data_models/biohive_contracts/README.md`.
+Proposed from the review of v2 (`docs/architecture-review.md`); the team has not agreed priorities.
+Owners follow the table in `README.md` ("Team ownership").
 
 ## First
 
-- [ ] Decide on `updated_data_models_and_contracts`. Its tests, export and demo fail on import. Ask
-      its author for the missing files before porting anything (all)
-- [x] Merge `docs/main-readme` into `main` (PR #3)
-- [ ] Add CI that runs the tests and checks that `fixtures/` and `schemas/` are current (any)
+- [ ] Review and merge `feat/safety-stop`: safety agent, stops in the database, workers halt (M2, M3, M4)
+- [ ] Require one approving review before merging into `dev` (all)
+- [ ] Add CI that runs the tests, with PostgreSQL and Mosquitto, and checks `export.py` output (M4)
 - [ ] Answer the open questions in [scope.md](scope.md) (all)
 
-## From the architecture review
+## From the review
 
-- [x] C1 to C8, the critical findings
-- [ ] H2 outbox, H3 order intake, H4 bus permissions, H5 agent monitor
-- [ ] Return-to-stock and short-pick flows
-- [ ] Check v2.0 against C1, C3, C4, C5 and C8
+- [ ] Tie Ledger idempotency keys to their task and worker; reject a mismatch (M3)
+- [ ] `renew_lease`: check expiry and state inside one transaction (M3)
+- [ ] Make `export.py` output deterministic, so fixtures change only when the contract does (M4)
+- [ ] Hazard detection that raises SAFETY_STOP by itself (M2)
 
-## Agents and allocation (Member 1)
+## Dashboard and API
 
-- [ ] Advertise overloaded tasks to neighbour zones and handle bids
-- [ ] Fill the congestion and suitability score terms
-- [ ] Emit and clear workload signals
-- [ ] Stop one worker holding two live assignments at database level
-- [ ] Run without the coordinator, with a scenario and test
+- [ ] Decide owner and stack (all)
+- [ ] Read API over the database: orders, tasks, workers, stock, active stops (M3)
+- [ ] Live view from MQTT, reading state from the API, since task messages expire after 30 s (M4)
+- [ ] TypeScript types generated from `schemas/` (M4)
+- [ ] Simulation controls through `SIM_COMMAND`, and safety stop and clear (M4)
 
-## Movement, simulation and safety (Member 2)
+## Not built yet (README, "Not implemented yet")
 
-- [ ] Congestion-aware route cost and replanning
-- [ ] Conflict detection and `MOVEMENT_ALERT`
-- [ ] Stop movement engine and robots on `SAFETY_STOP`, including a path independent of the broker
-- [ ] Implement the remaining `SIM_COMMAND` values
-
-## Backend (Member 3)
-
-- [ ] Split `backend_stub.py` into order, inventory and fulfilment services
-- [ ] REST API returning the contract models
-
-## Messaging and dashboard (Member 4)
-
-- [ ] MQTT client with the same methods as `InMemoryBus`, tested against Mosquitto
-- [ ] Generate TypeScript types from `schemas/` and build the React dashboard
-
-## Contract questions
-
-- [ ] Put task details in `TASK_RESERVED` so zone agents need not repeat `TASK_CREATED` (all)
-- [ ] Stop the test run from rewriting tracked files (Member 4)
+- [ ] Space-time movement reservations and deadlock detection; invariant 5 (M2)
+- [ ] Agents as separate processes on a real-time clock with PostgreSQL (mode B) (all)
+- [ ] Multi-line tasks (M1, M3)
+- [ ] Broker security: passwords and ACLs (M4)

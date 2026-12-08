@@ -1,76 +1,48 @@
 # Architecture review
 
-Review of `dev` at `72f4476`, 5 December 2026. The critical findings have since been fixed in the
-toy simulator and contract; each has a regression test in
-`contracts_data_models/tests/test_recovery.py`.
+Review of v2 as merged into `dev` by PR #4 (`4495cff`), 8 December 2026. Every result below was run,
+not only read: 183 tests on SQLite, PostgreSQL 16 and Mosquitto, all 18 scenarios, and direct
+edge-case probes of the Ledger.
 
-## Verdict at review time
+## Verdict
 
-The contract was sound: one vocabulary, strict validation, database constraints and compare-and-set.
-Recovery was weak. Tasks only moved forward when a message arrived, and some state lived only in
-memory, so a lost, late or wrong message, or a restart, could stop work or count it twice.
+No finding corrupts stock or tasks: the Ledger's rules held in every test, scenario and probe. The
+open problems are a missing safety feature, hardening the API and dashboard will need, and process.
 
-## Critical findings (fixed)
+## Findings
 
-| No. | Finding | Fix |
-| --- | --- | --- |
-| C1 | Zone agents learned about tasks only from `TASK_CREATED`; a missed message left a task `AVAILABLE` forever | Agents read waiting tasks from the database and repeat `TASK_CREATED` before `TASK_RESERVED` |
-| C2 | A worker that died after accepting kept its task forever | Accepted tasks have a 30 s lease (`active_lease_s`), renewed by `WORKER_STATUS` with `active_task_id`. A worker naming a task it no longer holds is told to drop it. When every capable worker has failed a task, they are retried until the limit |
-| C3 | Any sender could complete any task | Only the worker holding the live assignment, reporting the task's SKU and quantity, can complete it. The backend acts on the task table, not on the message |
-| C4 | Failed tasks never released stock and the order hung | The backend reconciles from the database: stock is released, the order becomes `FAILED`. `cancel_order()` added. Nothing new is allocated for a closing order |
-| C5 | Completion messages expired after 30 s | Fact messages live 7 days and safety messages 10 years; workers repeat `TASK_COMPLETED` until the zone agent answers with `TASK_STATUS` |
-| C6 | A reservation was written in separate steps | `taskdb.atomic()` wraps state, lease, bid and history |
-| C7 | `SAFETY_STOP` was ignored and not retained | Retained per `biohive/safety/<scope>-<target>`; workers halt; zone agents hold leases and allocate nothing there |
-| C8 | Found while fixing: picked stock stayed available and could be sold again | A pick now lowers `physical` |
+| No. | Severity | Problem | Evidence | Status |
+| --- | --- | --- | --- | --- |
+| V1 | High | No agent publishes or obeys `SAFETY_STOP`. All stops shared one retained topic, `biohive/safety`, so a second stop or a clear replaced the first; a stop expired after 1 hour | Only tests called `hold_for_safety`; README listed the Safety Layer as not built | Fixed in `feat/safety-stop` (pending review) |
+| V2 | High | Repo guides for AI agents described v1 | `AGENTS.md`, skills and `docs/` pointed to `contracts_data_models/` and `toy_simulator` | Fixed in `docs/v2-guides` |
+| V3 | Medium | Two contract packages named `biohive_contracts` | v1 remained in `contracts_data_models/` beside v2 | Fixed in `docs/v2-guides` (folder removed; git history keeps it) |
+| V4 | Medium | PR #4 merged without review | 17,884 lines added, no reviews | Open: require one review on `dev` |
+| V5 | Low | Idempotency keys are not tied to a task or worker | Reusing a key on another task returns the first result and changes nothing. Agents build unique keys (`<worker>-<task>-<reservation>`), so only a future API is exposed | Open |
+| V6 | Low | `renew_lease` revives an expired lease and runs outside a transaction | A lease that ended at 31 s was renewed at 131 s. Harmless in one process; a race in mode B | Open |
+| V7 | Low | `TASK_COMPLETED` and `TASK_FAILED` expire after 30 s | The simulator settles orders from the database, so no stall; a late dashboard misses them | Open: the dashboard must read the database |
+| V8 | Low | Committed `config/default.json` lacked two parameters | `export.py` added `field_yield_gain` and `stock_belief_half_life_s` | Fixed in `feat/safety-stop` |
+| V9 | Low | `export.py` rewrites every harvested fixture with new ids and times | 62 fixtures change on every run | Open |
 
-## Limits of these fixes
+## The v1 critical findings in v2
 
-- They are shown with the in-memory bus. No real MQTT broker has been tested.
-- A forged message that names the right worker is still accepted (H4).
-- If a task is reassigned while its worker is only unreachable, that worker's late completion is
-  rejected. Goods already in its hands are not tracked; this needs an exception or tote recovery flow.
-- A short or wrong pick is rejected; there is no short-pick flow. The task is then reassigned.
-- A failed or cancelled order stops tasks not yet being picked. Picks under way finish and are
-  recorded, and the picked goods need a return-to-stock flow that does not exist.
-- If a worker has just started picking and the zone agent has not heard, a cancel can still release
-  the stock.
-- A stop that names no target stops everything.
-- There is no `ORDER_FAILED` event, and no `ON_HOLD` task state: during a stop the task keeps its
-  state and the worker reports `PAUSED`.
-- A safety stop halts simulated workers when they hear it. A real system also needs a stop that does
-  not depend on the broker.
+The v1 review (C1 to C8) found these in the old toy simulator, fixed there in `61290b9`. v2 replaced
+that code; this is how v2 handles each:
 
-## High findings (open)
-
-| No. | Finding | Suggested fix |
-| --- | --- | --- |
-| H1 | `DuplicateFilter` is in memory and lost on restart (the double-pick path is now closed) | Keep every handler a guarded database update |
-| H2 | Database write and message send are not atomic | Outbox table. Recovery now covers tasks, but order events can still be lost |
-| H3 | Order intake crashes on a repeated order id or repeated SKU | Merge lines, treat a known id as a repeat, reject cleanly |
-| H4 | No authentication or topic permissions on the bus | Broker credentials and ACLs; disable `SIM_COMMAND` outside simulation |
-| H5 | Nothing watches agent heartbeats | Monitor that hands an offline zone's tasks to a neighbour |
-| H6 | Score is effectively distance only and not comparable across zones | Cost in an absolute unit, scored by the task owner |
-
-## Medium findings (open)
-
-| No. | Finding |
+| v1 finding | v2 |
 | --- | --- |
-| M1 | Unknown fields are rejected and `schema_version` is not checked, so there are no rolling upgrades |
-| M2 | Expiry and staleness depend on synchronised clocks |
-| M3 | `TASK_RESERVED` carries no task details (worked around under C1) |
-| M4 | Planning takes each line from one rack and ignores zone load and deadlines |
-| M5 | `messages`, `audit_logs`, `incidents` and `kpi_runs` are never written; correlation ids are mixed |
-| M6 | No CI, no concurrency tests, scenarios assert nothing, tests rewrite tracked files |
-| M7 | SQLite-specific code; plan PostgreSQL before load testing |
+| C1 tasks known only from one message | Zone agents read their tasks from the Ledger every tick |
+| C2 dead worker kept its task | Leases expire and tasks are reassigned with tote recovery |
+| C3 anyone could complete a task | The Ledger accepts picks only from the assigned worker; only the owner zone completes. Sender identity on the bus is not checked (needs broker security) |
+| C4 failed orders kept stock | Failing or cancelling releases stock; picked units get return tasks |
+| C5 completion messages expired | Order completion is checked from the database |
+| C6 reservations written in steps | One transaction per command |
+| C7 safety stop ignored | See V1 |
+| C8 picked stock could be resold | Stock moves rack to tote to staging; available stock cannot rise after a pick |
 
-## Missing entirely
+## Limits of the safety stop in `feat/safety-stop`
 
-Global coordinator as its own component, cross-zone advertising and bidding, signal producers,
-congestion-aware movement and conflict handling, real MQTT client, REST API, dashboard, packing and
-consolidation, baseline comparison, replenishment.
-
-## v2.0 branch
-
-Its documents describe renewed leases, `ON_HOLD`, a retained stop, idempotent Ledger commands,
-custody of a failed zone and a cost in seconds. That code does not run yet. It should be checked
-against C1, C3, C4, C5 and C8 before it replaces v1.
+- A SAFETY_STOP that never reaches the safety agent (lost while it is running) is not written to the
+  database. Workers that heard it halt; nothing else is blocked. On a real broker QoS 1 redelivers it.
+- A ZONE stop halts workers in the zone and blocks its work, but does not close the zone's aisles to
+  routing; a worker passing through halts when it enters. An AISLE stop does close the aisle.
+- Stops come only from an operator; no sensor raises one.

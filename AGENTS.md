@@ -1,47 +1,56 @@
 # Instructions for AI agents
 
-BioHive is an agentic logistics orchestration system for a four-zone demo warehouse. This repo
-currently holds the shared data contract, a SQLite schema and a toy simulator.
+BioHive (BIO-HIVE v2.0) is an agentic logistics orchestration system for a four-zone demo warehouse
+with 16 resources (12 people, 4 robots). The repository holds the shared contract, the Ledger over
+SQLite or PostgreSQL, the reference agents, a deterministic simulator, and an evaluation against
+central baselines. There is no dashboard or REST API yet.
 
 ## Read first
 
 | Need | File |
 | --- | --- |
+| What the repo contains and how to run it | `README.md` |
 | How the system fits together | `docs/architecture.md` |
 | What is and is not part of the project | `docs/scope.md` |
-| Why it is built this way | `docs/decisions.md` |
+| Why it is built this way | `docs/decisions.md`, `docs/member1_decisions.md` |
 | What to work on | `docs/tasks.md` |
-| The unmerged v2.0 contract | `docs/v2-direction.md` |
+| Known problems | `docs/architecture-review.md` |
+| v1 to v2 changes | `MIGRATION_v1_to_v2.md` |
 
 ## Commands
 
-Run from `contracts_data_models/`:
+Run from the repository root, in a virtual environment:
 
 ```bash
-pip install -r requirements.txt       # use a virtual environment
-python -m pytest -q                   # must pass; also rewrites fixtures/ and schemas/
-python export.py                      # after any contract change
-python run_demo.py --scenario happy   # also worker-failure, lease-expiry, stock-conflict
+pip install -r requirements.txt
+python -m pytest -q                         # must pass; Postgres and MQTT tests skip without servers
+python run_demo.py --list                   # every scenario; run one with --scenario <name>
+python export.py                            # after any contract or config change
+docker compose up -d                        # PostgreSQL 16 and Mosquitto for the skipped tests:
+BIOHIVE_PG_URL=postgresql://biohive:biohive@localhost:5432/biohive BIOHIVE_MQTT=localhost:1883 python -m pytest -q
 ```
 
 ## Rules
 
-1. Import names, message shapes and topics from `biohive_contracts`. Never retype them.
-2. Components do not call each other. They exchange messages and use the database.
-3. The database is the authority for stock and task ownership.
-4. Change a task only through a legal transition, with a `version` compare-and-set, and record it in
-   `task_history` (see `toy_simulator/taskdb.py`).
-5. Handlers must be idempotent. Drop expired and duplicate messages.
-6. Safety rules are hard constraints, never score weights.
-7. Do not edit `fixtures/` or `schemas/` by hand; they are generated.
-8. Do not change a contract without telling the team. Bump `SCHEMA_VERSION` for breaking changes.
+1. Import names, message shapes, topics and config keys from `biohive_contracts`. Never retype them.
+2. Components do not call each other. They exchange messages and use the Ledger.
+3. The database is the authority for stock, tasks and workers. Change shared state only through a
+   `biohive_core.ledger.Ledger` command; never write those tables directly.
+4. Only the owner zone changes its task. A resource agent only confirms its own picks and renews its
+   own lease (rule 11).
+5. A Ledger command raises `Conflict` when it lost a race and `Rejected` when it broke a rule. Re-read
+   and decide again; never retry blindly.
+6. Handlers must be idempotent. Expired and duplicate messages are dropped by the runtime.
+7. Safety rules and eligibility are hard constraints, never score weights or tunable parameters.
+8. Use the simulated clock (`self.clock.now()`), never wall time. Runs must stay deterministic per seed.
+9. Do not edit `fixtures/`, `schemas/` or `config/default.json` by hand; `export.py` generates them.
+   It also rewrites harvested fixtures with new ids and times: commit only files whose content changed.
+10. Do not change a contract without telling the team. Bump `SCHEMA_VERSION` for breaking changes.
 
 ## Git
 
-- Branch from `dev` and merge back by pull request.
+- Branch from `dev` and merge back by pull request with at least one review.
 - The repository is public. Never commit secrets or private documents.
-- `updated_data_models_and_contracts` is unfinished work. Do not merge or change it without asking
-  its author.
 
 ## Skills
 
@@ -51,5 +60,5 @@ read the relevant `SKILL.md` before starting.
 | Skill | Use it when |
 | --- | --- |
 | `biohive-orientation` | Starting work in this repo |
-| `biohive-contract-change` | Adding or changing events, payloads, topics, task states or tables |
-| `biohive-simulator-agent` | Adding or changing a simulated agent or scenario |
+| `biohive-contract-change` | Adding or changing events, payloads, topics, task states, config keys or tables |
+| `biohive-simulator-agent` | Adding or changing an agent, a Ledger command or a scenario |
