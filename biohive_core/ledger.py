@@ -29,6 +29,7 @@ from biohive_contracts.enums import (
 from biohive_contracts.models import (
     InventoryEvent, LeaseEvent, ReturnToStockCreated, ShortPick, TaskReserved, TaskStatus, WorkerLoan,
 )
+from biohive_contracts.topics import safety_key
 from biohive_contracts.state_machine import (
     LEASED_STATES, WAITING_STATES, IllegalTransition, assert_transition, is_final,
 )
@@ -388,6 +389,7 @@ class Ledger:
             w = self.worker(worker_id)
             if w is None or w["status"] in BLOCKED:
                 raise Rejected(f"WORKER_UNAVAILABLE {worker_id}")
+            self._safety_guard(t, worker_id)
             other = self.db.one("SELECT task_id FROM bid_holds WHERE worker_id = ? AND released = 0 AND until_sim > ? "
                                 "AND task_id <> ?", (worker_id, now, task_id))
             if other:
@@ -426,6 +428,8 @@ class Ledger:
                 raise Rejected(f"LEASE_EXPIRED {task_id}")
             new = self._set_state(t, S.ACCEPTED, f"zone-agent-{t['owner_zone']}", now, "CONFIRMED",
                                   extra={"lease_expires_sim": now + self.cfg["lease_active_s"]})
+            if self._covering_stop(new, self.db.all("SELECT * FROM safety_stops")):
+                new = self._hold(new, now)              # reserved before a stop: accepted straight into ON_HOLD
             self.db.execute("UPDATE task_assignments SET accepted_sim = ? WHERE reservation_id = ?", (now, reservation_id))
             w = self.worker(worker_id)
             covered = self.db.one("SELECT 1 AS x FROM worker_loans WHERE worker_id = ? AND status = 'ACTIVE' "
@@ -719,6 +723,7 @@ class Ledger:
             w = self.worker(worker_id)
             if w is None or w["status"] in BLOCKED:
                 raise Rejected(f"WORKER_UNAVAILABLE {worker_id}")
+            self._safety_guard(t, worker_id)
             live = w["active_task_id"]
             if not live:
                 raise Rejected(f"NOT_BUSY {worker_id}: use reserve_task")
@@ -764,6 +769,7 @@ class Ledger:
                 if t["version"] != v:
                     raise Conflict(f"{tid} is v{t['version']}, caller expected v{v}")
                 self._require(t, S.AVAILABLE)
+                self._safety_guard(t, worker_id)
                 rows.append(t)
             if self.db.rowcount("UPDATE worker_status SET active_task_id = ?, version = version + 1 WHERE worker_id = ? "
                                 "AND active_task_id IS NULL AND queued_task_id IS NULL", (task_ids[0], worker_id)) != 1:
@@ -857,16 +863,110 @@ class Ledger:
                            "WHERE l.zone_id = ? AND l.type IN ('RACK','SHELF') ORDER BY i.sku, i.location_id", (str(zone),))
 
     # ================================================================ safety
+    # Active stops live in safety_stops: the database is the authority (spec 16, rule 6). The Safety
+    # Layer writes them; every reservation command refuses a task or worker that a stop covers, and
+    # apply_safety() holds / resumes leased tasks so the database always matches the active stops.
+    def active_stops(self) -> list[dict]:
+        self._check_up()
+        return self.db.all("SELECT * FROM safety_stops ORDER BY stop_key")
+
+    @staticmethod
+    def stop_covers(stop: Mapping, *, zone: Optional[str] = None, node: Optional[str] = None,
+                    worker: Optional[str] = None) -> bool:
+        """A stop with no target, or scope ALL, covers everything."""
+        scope, target = stop["scope"], stop["target"]
+        if scope == "ALL" or not target:
+            return True
+        return ((scope == "ZONE" and target == zone) or (scope == "AISLE" and target == node)
+                or (scope == "RESOURCE" and target == worker))
+
+    def _covering_stop(self, t: Mapping, stops: list[dict], worker_id: Optional[str] = None) -> Optional[str]:
+        """Key of the first stop covering the task's location, its worker, or where that worker stands."""
+        if not stops:
+            return None
+        loc = self.db.one("SELECT zone_id FROM locations WHERE location_id = ?", (t["graph_node"],))
+        places = [(loc["zone_id"] if loc else t["owner_zone"], t["graph_node"], t["assigned_worker"])]
+        for wid in {worker_id, t["assigned_worker"]} - {None}:
+            ws = self.db.one("SELECT s.zone_id, s.location_node, l.zone_id AS at_zone FROM worker_status s "
+                             "LEFT JOIN locations l ON l.location_id = s.location_node WHERE s.worker_id = ?", (wid,))
+            if ws is None:
+                places.append((None, None, wid))
+                continue
+            places.append((ws["zone_id"], ws["location_node"], wid))
+            if ws["at_zone"] and ws["at_zone"] != ws["zone_id"]:
+                places.append((ws["at_zone"], None, None))    # the zone it physically stands in
+        for s in stops:
+            if any(self.stop_covers(s, zone=z, node=n, worker=w) for z, n, w in places):
+                return s["stop_key"]
+        return None
+
+    def _safety_guard(self, t: Mapping, worker_id: str) -> None:
+        key = self._covering_stop(t, self.db.all("SELECT * FROM safety_stops"), worker_id)
+        if key:
+            raise Rejected(f"SAFETY_STOP {key} covers {t['task_id']} or {worker_id}")
+
+    def safety_stop(self, scope: str, target: Optional[str], reason: str, now: float) -> list[str]:
+        """Record a stop (idempotent per target) and hold the leased tasks it covers. Returns held task ids."""
+        self._check_up()
+        key = safety_key({"scope": str(scope), "target": target})
+        held = []
+        self._begin()
+        with self.db.tx():                              # the stop and its holds commit together: a pick
+            if self.db.one("SELECT stop_key FROM safety_stops WHERE stop_key = ?", (key,)) is None:   # racing it
+                self.db.execute("INSERT INTO safety_stops VALUES (?,?,?,?,?)", (key, str(scope), target, reason, now))
+            stops = self.db.all("SELECT * FROM safety_stops")     # loses its CAS
+            for t in self.db.all("SELECT * FROM tasks WHERE state IN ('ACCEPTED','IN_PROGRESS') ORDER BY task_id"):
+                if self._covering_stop(t, stops):
+                    try:
+                        self._hold(t, now)              # a failed CAS writes nothing; apply_safety retries
+                        held.append(t["task_id"])
+                    except (Conflict, Rejected):
+                        continue
+        self._flush()
+        return held
+
+    def safety_clear(self, scope: str, target: Optional[str], now: float) -> list[str]:
+        """Remove a stop and resume the tasks no other stop still covers. Returns resumed task ids."""
+        self._check_up()
+        key = safety_key({"scope": str(scope), "target": target})
+        with self.db.tx():
+            self.db.execute("DELETE FROM safety_stops WHERE stop_key = ?", (key,))
+        return self.apply_safety(now)[1]
+
+    def apply_safety(self, now: float) -> tuple[list[str], list[str]]:
+        """Reconcile tasks with the active stops: hold covered ACCEPTED / IN_PROGRESS tasks, resume
+        ON_HOLD tasks no stop covers any more. Run every tick (tasks may be accepted after a stop).
+        Returns (held, resumed)."""
+        if not self.available:
+            return [], []
+        stops = self.db.all("SELECT * FROM safety_stops")
+        held, resumed = [], []
+        states = "('ACCEPTED','IN_PROGRESS','ON_HOLD')" if stops else "('ON_HOLD')"     # no stop: only resumes to do
+        for t in self.db.all(f"SELECT * FROM tasks WHERE state IN {states} ORDER BY task_id"):
+            covered = self._covering_stop(t, stops) is not None
+            try:
+                if covered and t["state"] != "ON_HOLD":
+                    self.hold_for_safety(t["task_id"], now)
+                    held.append(t["task_id"])
+                elif not covered and t["state"] == "ON_HOLD":
+                    self.resume_after_safety(t["task_id"], now)
+                    resumed.append(t["task_id"])
+            except (Conflict, Rejected):
+                continue                                   # changed meanwhile: the next tick reconciles it
+        return held, resumed
+
     def hold_for_safety(self, task_id: str, now: float) -> dict:
         self._begin()
         with self.db.tx():
-            t = self._task_or_raise(task_id)
-            self._require(t, S.ACCEPTED, S.IN_PROGRESS)
-            remaining = max(0.0, (t["lease_expires_sim"] or now) - now)
-            new = self._set_state(t, S.ON_HOLD, "safety-layer", now, "SAFETY_STOP",
-                                  extra={"lease_paused_s": remaining, "hold_return_state": t["state"], "lease_expires_sim": None})
+            new = self._hold(self._task_or_raise(task_id), now)
         self._flush()
         return new
+
+    def _hold(self, t: dict, now: float) -> dict:
+        self._require(t, S.ACCEPTED, S.IN_PROGRESS)
+        remaining = max(0.0, (t["lease_expires_sim"] or now) - now)
+        return self._set_state(t, S.ON_HOLD, "safety-layer", now, "SAFETY_STOP",
+                               extra={"lease_paused_s": remaining, "hold_return_state": t["state"], "lease_expires_sim": None})
 
     def resume_after_safety(self, task_id: str, now: float) -> dict:
         self._begin()

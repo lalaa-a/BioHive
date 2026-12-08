@@ -375,6 +375,16 @@ CREATE TABLE IF NOT EXISTS incidents (
     resolved_sim DOUBLE PRECISION
 );
 
+-- Active safety stops (spec 16). One row per target; the Safety Layer inserts on SAFETY_STOP and deletes
+-- on SAFETY_CLEAR. Reservation commands refuse any task or worker a row covers.
+CREATE TABLE IF NOT EXISTS safety_stops (
+    stop_key  TEXT PRIMARY KEY,                -- <scope>-<target or 'all'>, same as the topic key
+    scope     TEXT NOT NULL CHECK (scope IN ('ALL','ZONE','AISLE','RESOURCE')),
+    target    TEXT,
+    reason    TEXT NOT NULL,
+    since_sim DOUBLE PRECISION NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS config (
     key        TEXT NOT NULL,
     scope      TEXT NOT NULL DEFAULT 'global',

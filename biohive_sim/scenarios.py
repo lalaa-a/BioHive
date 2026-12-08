@@ -109,6 +109,20 @@ def zone_failure(seed: int = 0, controller: str = "BIOHIVE", **kw) -> Simulation
     return sim
 
 
+def safety_stop(seed: int = 0, controller: str = "BIOHIVE", **kw) -> Simulation:
+    """Safety (16): an operator stops zone C while ORD-1024 is being picked. C's task goes ON_HOLD with its
+    lease paused and its worker halts; zones A and D finish. After the clear, C resumes and the order ships."""
+    sim = Simulation(seed=seed, controller=controller, **kw)
+    sim.submit_order("ORD-1024", ORD_1024, "HIGH")   # zones A, C, D
+    sim.run_until(lambda: sim.db.scalar("SELECT COUNT(*) FROM tasks WHERE order_id = 'ORD-1024' "
+                                        "AND state = 'IN_PROGRESS'") > 0, timeout=60)
+    sim.safety_stop("ZONE", "C", "SPILL")
+    sim.run(90)
+    sim.safety_clear("ZONE", "C", "CLEANED")
+    sim.run_until(sim.all_orders_done, timeout=300)
+    return sim
+
+
 def short_pick(seed: int = 0, controller: str = "BIOHIVE", **kw) -> Simulation:
     """Exception: the rack holds 2 fewer units than recorded -> adjust, re-bind, new task, cycle count."""
     sim = Simulation(seed=seed, controller=controller, **kw)
@@ -267,6 +281,7 @@ SCENARIOS: dict[str, Callable[..., Simulation]] = {
     "coordinator-failure": coordinator_failure,
     "zone-failure": zone_failure,
     "short-pick": short_pick,
+    "safety-stop": safety_stop,
     "cancellation": cancellation,
     "database-down": database_down,
     "message-loss": message_loss,

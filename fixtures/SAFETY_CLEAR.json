@@ -1,5 +1,5 @@
 {
-  "topic": "biohive/safety",
+  "topic": "biohive/safety/AISLE-C-04",
   "envelope": {
     "message_id": "MSG-FIXTURE-SAFETY_CLEAR",
     "correlation_id": null,
@@ -7,8 +7,8 @@
     "event": "SAFETY_CLEAR",
     "sender": "safety-layer",
     "sim_time": 120.0,
-    "expires_at_sim": 180.0,
-    "timestamp": "2026-12-06T05:23:22.045042Z",
+    "expires_at_sim": 86520.0,
+    "timestamp": "2026-12-08T13:49:57.798766Z",
     "schema_version": 2,
     "payload": {
       "scope": "AISLE",

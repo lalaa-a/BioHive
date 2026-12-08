@@ -19,7 +19,8 @@ import random
 from typing import Callable, Iterable, Optional
 
 from biohive_contracts import Config, Controller, Event, Priority, ZoneId
-from biohive_contracts.models import DecisionRecord, SimCommand
+from biohive_contracts.enums import SafetyScope
+from biohive_contracts.models import DecisionRecord, SafetyCommand, SimCommand
 
 import seed as seedmod
 from biohive_core.db import Db
@@ -31,6 +32,7 @@ from .invariants import InvariantMonitor
 from .learning import ChangeRegistry, EstimatorStore
 from .resource_agent import ResourceAgent
 from .runtime import Agent
+from .safety import SafetyAgent
 from .services import CoreServices, Coordinator
 from .world import World
 from .zone_agent import ZoneAgent
@@ -112,8 +114,9 @@ class Simulation:
                                                         seed=seed, deaf=r["worker_id"] in deaf, decision_sink=self.log,
                                                         registry=self.registry)
                           for r in rows}
+        self.safety = SafetyAgent(self.ledger, self.bus, self.clock, self.cfg, self.world, self.log)
         self.console = Agent("dashboard", self.bus, self.clock, self.cfg)
-        self.agents: list[Agent] = [self.core, self.coordinator, *self.zones.values(),
+        self.agents: list[Agent] = [self.core, self.safety, self.coordinator, *self.zones.values(),
                                     *([self.central] if self.central else []), *self.resources.values()]
         self.monitor = InvariantMonitor(self.db)
         self.check_every = max(1, check_invariants_every)
@@ -186,6 +189,16 @@ class Simulation:
         r = self.core.cancel_order(order_id)
         self.bus.pump()
         return r
+
+    # ------------------------------------------------------------ safety (16): what an operator does
+    def safety_stop(self, scope: str = "ALL", target: Optional[str] = None, reason: str = "OPERATOR") -> None:
+        """Publish SAFETY_STOP as the dashboard would (retained per target); the Safety Layer enforces it."""
+        self.console.send(Event.SAFETY_STOP, SafetyCommand(scope=SafetyScope(scope), target=target, reason=reason))
+        self.bus.pump()
+
+    def safety_clear(self, scope: str = "ALL", target: Optional[str] = None, reason: str = "OPERATOR") -> None:
+        self.console.send(Event.SAFETY_CLEAR, SafetyCommand(scope=SafetyScope(scope), target=target, reason=reason))
+        self.bus.pump()
 
     # ------------------------------------------------------------ fault injection (SIM_COMMAND)
     def command(self, command: str, **params) -> None:

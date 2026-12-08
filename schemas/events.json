@@ -514,20 +514,20 @@
   },
   "SAFETY_STOP": {
     "payload_model": "SafetyCommand",
-    "example_topic": "biohive/safety",
+    "example_topic": "biohive/safety/AISLE-C-04",
     "addressed": false,
     "qos": 1,
     "retain": true,
-    "ttl_s": 3600,
+    "ttl_s": 2592000,
     "fixture": "hand-written"
   },
   "SAFETY_CLEAR": {
     "payload_model": "SafetyCommand",
-    "example_topic": "biohive/safety",
+    "example_topic": "biohive/safety/AISLE-C-04",
     "addressed": false,
     "qos": 1,
     "retain": true,
-    "ttl_s": 60,
+    "ttl_s": 86400,
     "fixture": "hand-written"
   },
   "CONFIG_UPDATED": {

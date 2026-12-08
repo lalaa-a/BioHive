@@ -242,7 +242,7 @@ class ContractNet:
             h.decision(DecisionType.BID, p.task_id, None, f"silent: {why}", beliefs=["zone:load"], level=AutonomyLevel.L1)
             return
         t = h.ledger.task(p.task_id)
-        if not t:
+        if not t or h.stopped(t):
             return
         cands, removed = h._candidates(t, set(), for_bid=True)
         now = h.clock.now()
