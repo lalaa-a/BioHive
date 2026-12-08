@@ -157,6 +157,10 @@ The saved tables and a written summary are in [results/README.md](results/README
 | `test_safety.py` | One retained topic per stop target; the ledger refuses covered reservations, holds and resumes leased work, and keeps a hold while another stop still covers it, accepts a pre-stop reservation straight into ON_HOLD; a stopped zone's worker halts where it stands while other zones finish, with no lease expiry; stops and clears missed during a crash or a lost message are recovered. |
 | `test_zone_recovery.py` | A zone crash during an open advertisement, a held worker, custody and an in-flight CONFIRM. |
 | `test_learning.py` | Estimators, persistence and warm start, travel learning, the seasonal queue forecast, the bandit, the audit registry. |
+| `test_api.py` | The dashboard API: orders picked to ready, safety stop and clear, a stop lost on the bus reported as 503, a stop sent while the ledger is down reported as pending, command parameters checked before anything is published (including a partition of a zone with itself), the network partition shown in the snapshot, cross-origin actions refused, the live stream and reset. |
+| `dashboard/e2e/` | 23 browser tests (Playwright) of every operator action against the real API: orders (accepted, rejected, cancelled, random, arrivals), pause, step, speed and reset, all three baselines, every fault control (a hidden-stock fault checks only that it is applied), every safety-stop scope including a lost and a pending stop, task detail, events, decisions, KPIs, the 3D view, theme, an unreachable API and a narrow screen. Each test also fails on any page error or ledger invariant violation. Run with `cd dashboard && BIOHIVE_PYTHON=python npm run test:e2e`. |
+
+CI (`.github/workflows/ci.yml`) runs all of this on every pull request: pytest on SQLite, PostgreSQL 16 and Mosquitto, every demo scenario, then the dashboard's lint, generated-type check, build and end-to-end tests.
 
 ## Team ownership (spec §18.3)
 

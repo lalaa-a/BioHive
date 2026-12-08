@@ -32,6 +32,7 @@ npm run dev          # http://localhost:5173; /api and the WebSocket are proxied
 | `npm run build` | Type-check and build to `dist/` (served by the API when present) |
 | `npm run lint` | oxlint |
 | `npm run gen:types` | Regenerate `src/types/contract.ts` from `../schemas/*.json` |
+| `npm run test:e2e` | Build, start the API on port 8010 and run the Playwright tests in `e2e/` (set `BIOHIVE_PYTHON` to the Python that has `requirements.txt`; run `npx playwright install chromium` once) |
 
 Run `npm run gen:types` after `python export.py` changes the schemas. Do not edit `src/types/contract.ts` by hand.
 

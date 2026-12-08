@@ -60,12 +60,29 @@ export function ControlsPanel({ snap, layout }: { snap: Snapshot; layout: Layout
   const [loss, setLoss] = useState(String(snap.system.bus_loss))
   const [delay, setDelay] = useState(String(snap.system.bus_delay_s))
   const [rate, setRate] = useState(String(snap.system.arrivals_per_min))
+  const [zoneA, setZoneA] = useState('A')
+  const [zoneB, setZoneB] = useState('B')
+  const slots = layout.slots.map((x) => `${x.location_id} · ${x.sku}`)
+  const [slot, setSlot] = useState(slots[0] ?? '')
+  const [missing, setMissing] = useState('2')
   const [seed, setSeed] = useState(String(snap.system.seed))
   const [controller, setController] = useState(snap.system.controller)
   const [scope, setScope] = useState('ZONE')
   const [target, setTarget] = useState('A')
   const [reason, setReason] = useState('OPERATOR')
   const qc = useQueryClient()
+  // The panel stays mounted across tabs, so follow server-side changes (a reset restores these).
+  const { bus_loss, bus_delay_s, arrivals_per_min, seed: runSeed, controller: runController } = snap.system
+  const server = [bus_loss, bus_delay_s, arrivals_per_min, runSeed, runController].join('|')
+  const [seen, setSeen] = useState(server)
+  if (seen !== server) {
+    setSeen(server)
+    setLoss(String(bus_loss))
+    setDelay(String(bus_delay_s))
+    setRate(String(arrivals_per_min))
+    setSeed(String(runSeed))
+    setController(runController)
+  }
 
   const targets = scope === 'ZONE' ? zones : scope === 'AISLE' ? aisles : scope === 'RESOURCE' ? workers : []
   const wv = snap.workers.find((w) => w.id === worker)
@@ -141,7 +158,7 @@ export function ControlsPanel({ snap, layout }: { snap: Snapshot; layout: Layout
             Disconnect zone agent
           </Button>
           <Button size="sm" variant="outline" disabled={zv?.alive}
-                  onClick={() => act(`Zone ${zone} reconnected`, () => api.command('RECONNECT', { zone }))}>Reconnect</Button>
+                  onClick={() => act(`Zone ${zone} reconnected`, () => api.command('RECONNECT', { zone }))}>Reconnect zone agent</Button>
         </Row>
         <Row>
           <Pick value={aisle} onChange={setAisle} items={aisles} label="Aisle" width="w-24" />
@@ -161,18 +178,41 @@ export function ControlsPanel({ snap, layout }: { snap: Snapshot; layout: Layout
           )}
         </Row>
         <Row>
-          <span className="w-24 text-xs">Coordinator</span>
           {sys.coordinator_alive ? (
-            <Button size="sm" variant="outline" onClick={() => act('Coordinator disconnected', () => api.command('DISCONNECT_COORDINATOR'))}>Disconnect</Button>
+            <Button size="sm" variant="outline" onClick={() => act('Coordinator disconnected', () => api.command('DISCONNECT_COORDINATOR'))}>Disconnect coordinator</Button>
           ) : (
-            <Button size="sm" variant="outline" onClick={() => act('Coordinator reconnected', () => api.command('RECONNECT'))}>Reconnect</Button>
+            <Button size="sm" variant="outline" onClick={() => act('Coordinator reconnected', () => api.command('RECONNECT'))}>Reconnect coordinator</Button>
           )}
-          <span className="w-16 text-xs">Database</span>
           {sys.ledger_available ? (
-            <Button size="sm" variant="outline" onClick={() => act('Database down', () => api.command('DATABASE_DOWN'))}>Take down</Button>
+            <Button size="sm" variant="outline" onClick={() => act('Database down', () => api.command('DATABASE_DOWN'))}>Take database down</Button>
           ) : (
-            <Button size="sm" variant="outline" onClick={() => act('Database up', () => api.command('DATABASE_UP'))}>Bring up</Button>
+            <Button size="sm" variant="outline" onClick={() => act('Database up', () => api.command('DATABASE_UP'))}>Bring database up</Button>
           )}
+        </Row>
+        <Row>
+          <Pick value={zoneA} onChange={setZoneA} items={zones} label="Partition zone 1" width="w-16" />
+          <Pick value={zoneB} onChange={setZoneB} items={zones} label="Partition zone 2" width="w-16" />
+          {sys.partitions.includes([zoneA, zoneB].sort().join('-')) ? (
+            <Button size="sm" variant="outline"
+                    onClick={() => act(`Healed ${zoneA}–${zoneB}`, () => api.command('HEAL', { a: zoneA, b: zoneB }))}>Heal partition</Button>
+          ) : (
+            <Button size="sm" variant="outline" disabled={zoneA === zoneB}
+                    onClick={() => act(`Partitioned ${zoneA}–${zoneB}`, () => api.command('PARTITION', { a: zoneA, b: zoneB }))}>
+              Partition network
+            </Button>
+          )}
+        </Row>
+        <Row>
+          <Pick value={slot} onChange={setSlot} items={slots} label="Rack slot" width="w-40" />
+          <Input type="number" min={1} max={1000} value={missing} onChange={(e) => setMissing(e.target.value)}
+                 className="h-8 w-16" aria-label="Units missing" />
+          <Button size="sm" variant="outline"
+                  onClick={() => { const [location, sku] = slot.split(' · ')
+                                   act(`${missing} × ${sku} missing at ${location}`, () =>
+                                     api.command('SHORT_STOCK', { sku, location, missing: Number(missing) })) }}>
+            Hide stock
+          </Button>
+          <span className="text-xs text-muted-foreground">found at the next pick there</span>
         </Row>
         <Row>
           <Label htmlFor="loss" className="w-24 text-xs">Message loss</Label>

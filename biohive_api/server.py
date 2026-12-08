@@ -186,7 +186,8 @@ class Runner:
                        "bus_loss": sim.bus.loss, "bus_delay_s": sim.bus.delay_s,
                        "arrivals_per_min": self.arrivals_per_min,
                        "invariant_violations": len(sim.monitor.violations), "contract_errors": len(sim.bus.errors),
-                       "error": self.error},
+                       "error": self.error,
+                       "partitions": sorted("-".join(sorted(p)) for p in sim.bus.partition)},
             "workers": workers, "zones": zones, "aisles": aisles, "tasks": tasks, "orders": orders,
             "order_counts": counts, "stops": db.all("SELECT * FROM safety_stops ORDER BY stop_key")})
 
@@ -199,7 +200,11 @@ class Runner:
                 "products": db.all("SELECT p.sku, p.name, COALESCE(SUM(i.on_hand - i.reserved), 0) AS available "
                                    "FROM products p LEFT JOIN inventory i ON i.sku = p.sku "
                                    "AND i.location_id NOT LIKE 'TOTE-%' AND i.location_id <> 'STAGING-01' "
-                                   "GROUP BY p.sku, p.name ORDER BY p.sku")}
+                                   "GROUP BY p.sku, p.name ORDER BY p.sku"),
+                # rack slots and what they hold, for SHORT_STOCK
+                "slots": db.all("SELECT i.location_id, i.sku, l.parent_id AS aisle FROM inventory i "
+                                "JOIN locations l ON l.location_id = i.location_id WHERE l.type = 'RACK' "
+                                "ORDER BY i.location_id")}
 
 
 # ================================================================ HTTP and WebSocket
@@ -415,6 +420,8 @@ def _check_params(command: str, params: dict) -> dict:
     extra = set(params) - {k.rstrip("?") for k in spec}
     if extra:
         _bad(f"{command} does not take {sorted(extra)}")
+    if command in ("PARTITION", "HEAL") and out["a"] == out["b"]:
+        _bad(f"{command} needs two different zones")
     return out
 
 

@@ -119,7 +119,8 @@ export default function App() {
               <FeedView items={stream.items} connected={stream.connected} />
             </TabsContent>
             <TabsContent value="decisions" className="min-h-0 flex-1"><DecisionsView /></TabsContent>
-            <TabsContent value="controls" className="min-h-0 flex-1">
+            {/* Kept mounted while hidden: the operator's picks (worker, zone, aisle, scope, reason) survive tab switches. */}
+            <TabsContent value="controls" forceMount className="min-h-0 flex-1 data-[state=inactive]:hidden">
               <ScrollArea className="h-full pr-3"><ControlsPanel snap={snap} layout={layout} /></ScrollArea>
             </TabsContent>
             <TabsContent value="kpis" className="min-h-0 flex-1">
@@ -172,6 +173,7 @@ function Header({ snap, layout, offline }: { snap: Snapshot; layout: NonNullable
         <Indicator ok={s.coordinator_alive} icon={<Network className="size-3.5" />} label={`coordinator ${s.coordinator_alive ? s.coordinator_mode.toLowerCase() : 'down'}`} />
         <Indicator ok={s.ledger_available} icon={<Database className="size-3.5" />} label={s.ledger_available ? 'ledger' : 'ledger down'} />
         {s.bus_loss > 0 && <span className="text-amber-500">loss {(s.bus_loss * 100).toFixed(0)}%</span>}
+        {s.partitions.length > 0 && <span className="text-amber-500">partitioned {s.partitions.join(', ')}</span>}
         {s.invariant_violations > 0 && <span className="font-semibold text-red-500">{s.invariant_violations} invariant violations</span>}
         {offline && <span className="font-semibold text-red-500">API unreachable</span>}
       </div>

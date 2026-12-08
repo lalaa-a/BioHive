@@ -88,7 +88,8 @@ def test_bad_command_parameters_are_refused_before_anything_is_published(client)
     before = len(sim_commands())
     for cmd, params in [("BLOCK_AISLE", {"aisle": "Z-99"}), ("SET_MESSAGE_LOSS", {"loss": 5}),
                         ("SET_DELAY", {"delay_s": -1}), ("MAKE_UNAVAILABLE", {"worker_id": "W1", "extra": 1}),
-                        ("SHORT_STOCK", {"sku": "SKU-101", "location": "A-01", "missing": 1.5})]:
+                        ("SHORT_STOCK", {"sku": "SKU-101", "location": "A-01", "missing": 1.5}),
+                        ("PARTITION", {"a": "A", "b": "A"})]:
         assert client.post("/api/commands", json={"command": cmd, "params": params}).status_code == 422, cmd
     assert len(sim_commands()) == before
 
@@ -122,3 +123,12 @@ def test_cross_origin_actions_are_refused(client):
     r = client.post("/api/orders/random?n=1", headers={"origin": "https://evil.example"})
     assert r.status_code == 403
     assert client.post("/api/orders/random?n=1", headers={"origin": "http://testserver"}).status_code == 200
+
+
+def test_partition_shows_in_the_snapshot_and_slots_in_the_layout(client):
+    client.post("/api/commands", json={"command": "PARTITION", "params": {"a": "C", "b": "A"}})
+    assert client.get("/api/state").json()["system"]["partitions"] == ["A-C"]
+    client.post("/api/commands", json={"command": "HEAL", "params": {"a": "A", "b": "C"}})
+    assert client.get("/api/state").json()["system"]["partitions"] == []
+    slots = client.get("/api/layout").json()["slots"]
+    assert slots and all(s["location_id"].startswith(s["aisle"]) for s in slots)

@@ -9,7 +9,7 @@
     "lint": "oxlint",
     "preview": "vite preview",
     "gen:types": "node scripts/gen-types.mjs",
-    "test:e2e": "playwright test"
+    "test:e2e": "npm run build && playwright test"
   },
   "dependencies": {
     "@fontsource-variable/geist": "^5.3.1",

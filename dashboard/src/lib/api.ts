@@ -24,6 +24,7 @@ export type SystemInfo = {
   invariant_violations: number
   contract_errors: number
   error: string | null
+  partitions: string[]
 }
 
 export type WorkerView = {
@@ -105,6 +106,7 @@ export type Layout = {
   edges: { from_node: string; to_node: string; distance_m: number; narrow: number }[]
   zones: { zone_id: string; name: string; neighbor_zones: string }[]
   products: { sku: string; name: string; available: number }[]
+  slots: { location_id: string; sku: string; aisle: string }[]
 }
 
 export type FeedItem = {
