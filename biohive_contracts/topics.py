@@ -261,7 +261,7 @@ TTL_S = {
     Event.EQUIPMENT_FAILURE: 300,
     Event.LOW_STOCK: 300,
     Event.SAFETY_STOP: 30 * 86400,     # stays until a SAFETY_CLEAR replaces it; 30 days is only the MQTT 5 cap
-    Event.SAFETY_CLEAR: 60,
+    Event.SAFETY_CLEAR: 86400,         # retained so an agent that restarts within a day still sees the clear
     Event.CONFIG_UPDATED: 86400,
     Event.SYSTEM_STATUS: 30,
 }

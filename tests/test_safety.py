@@ -100,15 +100,38 @@ def test_overlapping_stops_clearing_one_keeps_the_hold(L):
     assert [s["stop_key"] for s in L.active_stops()] == []
 
 
-def test_apply_safety_holds_a_task_accepted_after_the_stop(L):
+def test_a_task_reserved_before_the_stop_is_accepted_straight_into_on_hold(L):
     plan(L, lines=(("SKU-205", 1),))
     t = _first(L, "C")
     w = _worker(L, "C")
     rsv = L.reserve_task(t["task_id"], w, "C", t["version"], 1.0)    # reserved before the stop
     L.safety_stop("ZONE", "C", "SPILL", 2.0)
     L.accept(t["task_id"], rsv, w, "C", 3.0)                         # its CONFIRM arrives after
-    assert L.apply_safety(4.0) == ([t["task_id"]], [])
-    assert L.task(t["task_id"])["state"] == "ON_HOLD"
+    row = L.task(t["task_id"])
+    assert row["state"] == "ON_HOLD" and row["hold_return_state"] == "ACCEPTED"
+    assert L.apply_safety(4.0) == ([], [])
+    assert L.safety_clear("ZONE", "C", 5.0) == [t["task_id"]] and L.task(t["task_id"])["state"] == "ACCEPTED"
+
+
+def test_a_stop_covers_the_zone_a_worker_stands_in(L):
+    plan(L, lines=(("SKU-101", 2),))
+    t = _first(L, "A")
+    w = _worker(L, "A")
+    run_task(L, t, w, "A")
+    L.db.execute("UPDATE worker_status SET location_node = 'C-HUB' WHERE worker_id = ?", (w,))   # walking through C
+    assert L.safety_stop("ZONE", "C", "SPILL", 2.0) == [t["task_id"]]
+
+
+def test_cancelling_an_order_while_its_task_is_on_hold(L):
+    plan(L, lines=(("SKU-101", 2),))
+    t = _first(L, "A")
+    w = _worker(L, "A")
+    run_task(L, t, w, "A")
+    L.safety_stop("ALL", None, "FIRE_ALARM", 2.0)
+    L.cancel_order("ORD-1", 3.0)
+    assert L.task(t["task_id"])["state"] == "CANCELLED"
+    assert L.worker(w)["active_task_id"] is None
+    assert L.safety_clear("ALL", None, 4.0) == []
 
 
 # ------------------------------------------------------------------ agents
@@ -152,3 +175,47 @@ def test_safety_stop_scenario_is_clean():
     sim = SCENARIOS["safety-stop"](seed=2)
     assert sim.order_status("ORD-1024") == "READY_FOR_DISPATCH"
     assert sim.monitor.violations == [] and sim.bus.errors == []
+
+
+def _sim_with_c_task_in_progress(seed=3):
+    sim = Simulation(seed=seed)
+    sim.submit_order("ORD-1024", ORD_1024, "HIGH")
+    sim.run_until(lambda: sim.db.scalar("SELECT COUNT(*) FROM tasks WHERE state = 'IN_PROGRESS'") > 0, timeout=60)
+    return sim, sim.db.one("SELECT task_id, assigned_worker FROM tasks WHERE owner_zone = 'C'")
+
+
+def test_a_clear_sent_while_the_safety_agent_is_down_is_applied_when_it_returns():
+    sim, c = _sim_with_c_task_in_progress()
+    sim.safety_stop("ZONE", "C", "SPILL")
+    sim.run(5)
+    assert sim.task_states()[c["task_id"]] == "ON_HOLD"
+    sim.safety.crash()
+    sim.safety_clear("ZONE", "C", "CLEANED")
+    sim.run(30)
+    assert sim.task_states()[c["task_id"]] == "ON_HOLD"             # nobody has told the database yet
+    sim.safety.recover()
+    sim.run_until(sim.all_orders_done, timeout=300)
+    assert sim.ledger.active_stops() == [] and sim.order_status("ORD-1024") == "READY_FOR_DISPATCH"
+
+
+def test_a_worker_that_was_down_through_a_stop_and_its_clear_works_again():
+    sim, c = _sim_with_c_task_in_progress()
+    worker = sim.resources[c["assigned_worker"]]
+    sim.safety_stop("ZONE", "C", "SPILL")
+    sim.run(3)
+    worker.crash()
+    sim.safety_clear("ZONE", "C", "CLEANED")
+    sim.run(5)
+    worker.recover()
+    sim.run(10)
+    assert worker.status.value != "PAUSED" and worker.halt_reason() is None
+
+
+def test_a_worker_that_missed_the_stop_message_learns_it_from_the_database():
+    sim, c = _sim_with_c_task_in_progress()
+    worker = sim.resources[c["assigned_worker"]]
+    sim.ledger.safety_stop("RESOURCE", worker.id, "ALARM", sim.clock.now())   # written, never published
+    sim.run(8)
+    assert worker.halt_reason() == f"RESOURCE-{worker.id}" and worker.status.value == "PAUSED"
+    others = [r for r in sim.resources.values() if r is not worker]
+    assert not any(r.status.value == "PAUSED" for r in others)          # a RESOURCE stop halts only that worker

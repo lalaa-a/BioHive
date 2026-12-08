@@ -8,7 +8,7 @@
     "sender": "safety-layer",
     "sim_time": 120.0,
     "expires_at_sim": 2592120.0,
-    "timestamp": "2026-12-08T13:35:55.145175Z",
+    "timestamp": "2026-12-08T13:49:57.798637Z",
     "schema_version": 2,
     "payload": {
       "scope": "AISLE",

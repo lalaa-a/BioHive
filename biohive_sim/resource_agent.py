@@ -42,6 +42,8 @@ from biohive_core.ledger import Conflict, Ledger, LedgerError, Rejected
 from .learning import ChangeRegistry, EstimatorStore
 from .runtime import Agent
 from .safety import SafetyView
+
+STOP_SYNC_S = 5.0                                      # how often a resource reads the active stops
 from .world import World
 
 IDLE, CONFIRMING, TRAVEL, PICK, RETURN, CHARGE = "IDLE", "CONFIRMING", "TRAVEL", "PICK", "RETURN", "CHARGE"
@@ -101,12 +103,12 @@ class ResourceAgent(Agent):
         self.task_held = False                          # my task is ON_HOLD in the ledger
         self._status_before_halt: Optional[WorkerStatus] = None
         self._since_hold_check = 0.0
+        self._since_stop_sync = 0.0
 
-        self.listen(topics.resource_topic(self.id, "commands"))
-        self.listen(topics.ALL_ZONE_SIGNALS)
-        self.listen(topics.ALL_ZONE_TASKS)
-        self.listen(topics.ALL_ZONE_ASSISTANCE)
-        self.listen(topics.ALL_SAFETY)
+        self._patterns = [topics.resource_topic(self.id, "commands"), topics.ALL_ZONE_SIGNALS, topics.ALL_ZONE_TASKS,
+                          topics.ALL_ZONE_ASSISTANCE, topics.ALL_SAFETY]
+        for pattern in self._patterns:
+            self.listen(pattern)
         self.on(Event.AWARD, self._on_award)
         self.on(Event.BID_LOST, lambda e, p: None)
         self.on(Event.CONGESTION, self._on_signal)
@@ -313,10 +315,41 @@ class ResourceAgent(Agent):
         """Why I must not move or pick now, or None. Covers me, where I stand, and where my task is."""
         if self.task is None:
             self.task_held = False
-        why = self.safety.blocks(zone=str(self.zone), node=self.node, worker=self.id)
+        why = (self.safety.blocks(zone=str(self.zone), node=self.node, worker=self.id)
+               or self.safety.blocks(zone=self.world.zone_of.get(self.node)))       # where I physically stand
         if why is None and self.task is not None:
             why = self.safety.blocks(zone=self.world.zone_of.get(self.task.graph_node), node=self.task.graph_node)
         return why or ("TASK_ON_HOLD" if self.task_held else None)
+
+    def on_recover(self) -> None:
+        """Forget stops heard before the crash; re-subscribing redelivers the retained stop or clear of every
+        target, and _sync_stops() adds any stop the database holds."""
+        self.safety = SafetyView()
+        self._since_stop_sync = STOP_SYNC_S
+        if hasattr(self.bus, "unsubscribe_owner"):
+            self.bus.unsubscribe_owner(self.name)
+            for pattern in self._patterns:
+                self.listen(pattern)
+
+    def _sync_stops(self, dt: float) -> None:
+        """A lost SAFETY_STOP must not let me work in a stopped place: every few seconds copy the stops the
+        database holds. A stop learned this way goes when the database drops it; a stop I heard on the
+        bus goes only with its SAFETY_CLEAR, so a lost clear errs on the safe side."""
+        self._since_stop_sync += dt
+        if self._since_stop_sync < STOP_SYNC_S or not self.ledger.available:
+            return
+        self._since_stop_sync = 0.0
+        try:
+            rows = self.ledger.active_stops()
+        except LedgerError:
+            return
+        live = {r["stop_key"] for r in rows}
+        for key, stop in list(self.safety.stops.items()):
+            if stop.get("src") == "db" and key not in live:
+                del self.safety.stops[key]
+        for r in rows:
+            self.safety.stops.setdefault(r["stop_key"], {"stop_key": r["stop_key"], "scope": r["scope"],
+                                                         "target": r["target"], "src": "db"})
 
     def _check_hold(self, dt: float) -> None:
         """A lost TASK_STATUS must not leave me halted: ask the ledger every few seconds."""
@@ -329,6 +362,7 @@ class ResourceAgent(Agent):
             self._unhold()
 
     def step(self, dt: float) -> None:
+        self._sync_stops(dt)
         why = self.halt_reason()
         if why:
             if self.status != WorkerStatus.PAUSED:

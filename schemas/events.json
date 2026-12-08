@@ -527,7 +527,7 @@
     "addressed": false,
     "qos": 1,
     "retain": true,
-    "ttl_s": 60,
+    "ttl_s": 86400,
     "fixture": "hand-written"
   },
   "CONFIG_UPDATED": {

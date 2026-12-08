@@ -744,6 +744,8 @@ class ZoneAgent(Agent):
                 continue
             if lookahead_ok(w, t, now, cfg, stale_s=stale, seen=self.seen) is not None:
                 continue
+            if any(self.ledger.stop_covers(s, zone=str(w.zone), node=w.location, worker=wid) for s in getattr(self, "_stops", ())):
+                continue                                # a stopped worker cannot take the URGENT task either
             live = self.ledger.task(w.active_task_id)
             if not live or live["owner_zone"] != self.zone.value or live["assigned_worker"] != wid \
                     or live["state"] not in ("RESERVED", "ACCEPTED") or live["batch_id"] or live["queued_after"] \

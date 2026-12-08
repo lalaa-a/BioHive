@@ -31,7 +31,7 @@ class SafetyView:
     def apply(self, event: Event, p: SafetyCommand) -> str:
         key = topics.safety_key(p.model_dump(mode="json"))
         if event == Event.SAFETY_STOP:
-            self.stops[key] = {"stop_key": key, "scope": p.scope.value, "target": p.target}
+            self.stops[key] = {"stop_key": key, "scope": p.scope.value, "target": p.target, "src": "msg"}
         else:
             self.stops.pop(key, None)
         return key
@@ -82,9 +82,20 @@ class SafetyAgent(Agent):
                 return
             self.pending.pop(0)
 
+    def on_recover(self) -> None:
+        """Re-subscribing redelivers the retained stop or clear of every target (a clear is retained for a
+        day), so stops and clears sent while this agent was down are applied now."""
+        if hasattr(self.bus, "unsubscribe_owner"):
+            self.bus.unsubscribe_owner(self.name)
+            self.listen(topics.ALL_SAFETY)
+
     def step(self, dt: float) -> None:
         self._write()
-        if not self.pending:
+        if self.pending:
+            return
+        try:
             held, resumed = self.ledger.apply_safety(self.clock.now())
-            self.stats["tasks_held"] += len(held)
-            self.stats["tasks_resumed"] += len(resumed)
+        except LedgerError:
+            return
+        self.stats["tasks_held"] += len(held)
+        self.stats["tasks_resumed"] += len(resumed)

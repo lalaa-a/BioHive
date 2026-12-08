@@ -14,7 +14,7 @@ It contains:
 - **`schema.sql`, `seed.py`** – one database schema for both SQLite and PostgreSQL, plus the demo warehouse.
 - **`run_demo.py`, `run_eval.py`, `tune.py`, `export.py`** – a timeline viewer, the evaluation runner (with confidence intervals and ablations), offline Optuna tuning, and a script that regenerates fixtures and schemas.
 - **`docs/member1_decisions.md`** – every Member 1 design decision and why; **`results/`** – saved evaluation tables.
-- **`tests/`** – 196 tests (152 run anywhere; the other 44 need PostgreSQL or an MQTT broker):
+- **`tests/`** – 203 tests (157 run anywhere; the other 46 need PostgreSQL or an MQTT broker):
   - contract tests
   - ledger tests (on SQLite, and on PostgreSQL when it is available)
   - property-based tests
@@ -26,7 +26,7 @@ It contains:
 
 ```bash
 pip install -r requirements.txt
-python -m pytest -q                         # 152 pass; 44 Postgres and MQTT tests skip without their servers
+python -m pytest -q                         # 157 pass; 46 Postgres and MQTT tests skip without their servers
 python run_demo.py                          # ORD-1024 through zones A, C and D
 python run_demo.py --scenario workload-spike --decisions     # contract net, with every decision explained
 python run_demo.py --list                   # all 19 scenarios
@@ -50,7 +50,7 @@ With PostgreSQL and Mosquitto running (`docker compose up -d`):
 
 ```bash
 BIOHIVE_PG_URL=postgresql://biohive:biohive@localhost:5432/biohive \
-BIOHIVE_MQTT=localhost:1883 python -m pytest -q          # all 196 tests, the ledger tests on both databases
+BIOHIVE_MQTT=localhost:1883 python -m pytest -q          # all 203 tests, the ledger tests on both databases
 ```
 
 ## How it fits together
@@ -144,7 +144,7 @@ The saved tables and a written summary are in [results/README.md](results/README
 | `test_signalling.py` | The field rises and decays, no flapping, dwell, quorum (three cases), refresh for a late subscriber, LOW_STOCK hysteresis, relevance, a second evidence source, threshold mode flaps more. |
 | `test_allocation.py` | Removal reasons, owner rescoring, tie-breaks, look-ahead (beats a far idle worker; queue and load terms recorded), all eight terms in records, batching limits, 2-opt, expected-gain suppression. |
 | `test_contract_net.py` | One hold per worker across two advertisements, late bids ignored, runner-up after DECLINE, hops → escalation → arbitration re-advertising, overloaded bidders stay silent, fairness counters. |
-| `test_safety.py` | One retained topic per stop target; the ledger refuses covered reservations, holds and resumes leased work, and keeps a hold while another stop still covers it; a stopped zone's worker halts where it stands while other zones finish, with no lease expiry. |
+| `test_safety.py` | One retained topic per stop target; the ledger refuses covered reservations, holds and resumes leased work, and keeps a hold while another stop still covers it, accepts a pre-stop reservation straight into ON_HOLD; a stopped zone's worker halts where it stands while other zones finish, with no lease expiry; stops and clears missed during a crash or a lost message are recovered. |
 | `test_zone_recovery.py` | A zone crash during an open advertisement, a held worker, custody and an in-flight CONFIRM. |
 | `test_learning.py` | Estimators, persistence and warm start, travel learning, the seasonal queue forecast, the bandit, the audit registry. |
 
