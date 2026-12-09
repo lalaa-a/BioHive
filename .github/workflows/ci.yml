@@ -1,0 +1,85 @@
+# Every push to dev or main, and every pull request: the Python tests on SQLite, PostgreSQL and Mosquitto,
+# then the dashboard's lint, build and end-to-end tests against the real API.
+name: CI
+
+on:
+  push:
+    branches: [dev, main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    name: Python tests (SQLite, PostgreSQL, MQTT)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: Start PostgreSQL and Mosquitto
+        run: docker compose up -d --wait
+      - name: All tests, on SQLite and PostgreSQL, with the MQTT broker
+        env:
+          BIOHIVE_PG_URL: postgresql://biohive:biohive@localhost:5432/biohive
+          BIOHIVE_MQTT: localhost:1883
+        run: python -m pytest -q
+      - name: Generated schemas and config are committed and current
+        run: |
+          python export.py
+          git diff --exit-code -- schemas config   # fixtures carry wall-clock timestamps
+      - name: Every demo scenario finishes with no invariant violation or contract error
+        run: |
+          for s in $(python run_demo.py --list | awk 'NF {print $1}'); do
+            out=$(python run_demo.py --scenario "$s")
+            grep -q "Invariant violations: none" <<<"$out" || { echo "::error::$s: invariant violations"; echo "$out"; exit 1; }
+            grep -q "Contract errors on the bus: none" <<<"$out" || { echo "::error::$s: contract errors"; echo "$out"; exit 1; }
+            echo "ok $s"
+          done
+
+  dashboard:
+    name: Dashboard (lint, build, end-to-end)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: dashboard
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+          cache: pip
+      - run: pip install -r requirements.txt
+        working-directory: .
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: dashboard/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - name: Generated contract types are up to date
+        run: npm run gen:types && git diff --exit-code -- src/types/contract.ts
+      - run: npx playwright install --with-deps chromium
+      - name: Build and run the end-to-end tests
+        env:
+          BIOHIVE_PYTHON: python
+        run: npm run test:e2e
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-report
+          path: |
+            dashboard/playwright-report
+            dashboard/test-results
+          retention-days: 7
