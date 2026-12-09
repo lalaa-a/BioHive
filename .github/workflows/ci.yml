@@ -1,5 +1,5 @@
 # Every push to dev or main, and every pull request: the Python tests on SQLite, PostgreSQL and Mosquitto,
-# then the dashboard's lint, build and end-to-end tests against the real API.
+# then the dashboard's lint, build and end-to-end tests against the real API, then the Docker image.
 name: CI
 
 on:
@@ -83,3 +83,23 @@ jobs:
             dashboard/playwright-report
             dashboard/test-results
           retention-days: 7
+
+  image:
+    name: Docker image (build, sign-in, read-only run)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t biohive .
+      - name: Runs read-only, refuses requests without a session, accepts the token
+        env:
+          TOKEN: ci-operator-token-0123456789
+        run: |
+          docker run -d --name app --read-only --tmpfs /tmp --cap-drop ALL -e BIOHIVE_TOKEN="$TOKEN" -p 8000:8000 biohive
+          for i in $(seq 60); do curl -sf localhost:8000/api/health && break; sleep 1; done
+          test "$(curl -s -o /dev/null -w '%{http_code}' localhost:8000/api/state)" = 401
+          curl -sf -c jar -H 'content-type: application/json' -d "{\"token\":\"$TOKEN\"}" localhost:8000/api/login
+          curl -sf -b jar -X POST 'localhost:8000/api/orders/random?n=5' > /dev/null
+          curl -sf -b jar localhost:8000/ | grep -q '<div id="root">'
+      - if: failure()
+        run: docker logs app
