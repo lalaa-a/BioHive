@@ -8,7 +8,7 @@
     "sender": "resource-R3",
     "sim_time": 92.0,
     "expires_at_sim": 122.0,
-    "timestamp": "2026-12-06T05:23:15.022249Z",
+    "timestamp": "2026-01-01T00:01:32Z",
     "schema_version": 2,
     "payload": {
       "alert_id": "YLD-R3-00001",

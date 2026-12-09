@@ -9,15 +9,15 @@ Owners follow the table in `README.md` ("Team ownership"). Updated 9 December 20
 - [ ] Require one approving review before merging into `dev` (all)
 - [ ] Make the CI checks required for merging into `dev`; it is a GitHub branch setting (all)
 - [x] Add CI that runs the tests with PostgreSQL and Mosquitto, and checks `export.py` output (M4). PR #10. CI
-  checks `schemas/` and `config/`; it cannot check `fixtures/` until their output is deterministic (below)
+  checks `schemas/`, `config/` and `fixtures/`
 - [ ] Answer the open questions in [scope.md](scope.md) (all)
 
 ## From the review
 
-- [ ] Tie Ledger idempotency keys to their task and worker; reject a mismatch (M3)
-- [ ] `renew_lease`: check expiry and state inside one transaction (M3)
-- [ ] Make `export.py` output deterministic, so fixtures change only when the contract does; then add
-  `fixtures/` to the CI check (M4)
+- [x] Tie Ledger idempotency keys to their task and worker; reject a mismatch (M3)
+- [x] `renew_lease`: check expiry and state inside one transaction (M3)
+- [x] Make `export.py` output deterministic, so fixtures change only when the contract, the scenarios or the
+  simulator's behaviour do; then add `fixtures/` to the CI check (M4)
 - [ ] Hazard detection that raises SAFETY_STOP by itself (M2)
 
 ## Dashboard and API

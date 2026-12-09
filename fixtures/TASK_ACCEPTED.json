@@ -3,12 +3,12 @@
   "envelope": {
     "message_id": "MSG-FIXTURE-TASK_ACCEPTED",
     "correlation_id": "TASK-501",
-    "causation_id": "MSG-583a3108-000083",
+    "causation_id": "MSG-FIXTURE-CAUSE",
     "event": "TASK_ACCEPTED",
     "sender": "zone-agent-A",
     "sim_time": 2.0,
     "expires_at_sim": 32.0,
-    "timestamp": "2026-12-06T05:23:11.720068Z",
+    "timestamp": "2026-01-01T00:00:02Z",
     "schema_version": 2,
     "payload": {
       "task_id": "TASK-501",

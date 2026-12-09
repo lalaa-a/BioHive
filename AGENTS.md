@@ -44,7 +44,7 @@ BIOHIVE_PG_URL=postgresql://biohive:biohive@localhost:5432/biohive BIOHIVE_MQTT=
 7. Safety rules and eligibility are hard constraints, never score weights or tunable parameters.
 8. Use the simulated clock (`self.clock.now()`), never wall time. Runs must stay deterministic per seed.
 9. Do not edit `fixtures/`, `schemas/` or `config/default.json` by hand; `export.py` generates them.
-   It also rewrites harvested fixtures with new ids and times: commit only files whose content changed.
+   Its output is deterministic, and CI fails if the committed files differ from it: run it and commit the result.
 10. Do not change a contract without telling the team. Bump `SCHEMA_VERSION` for breaking changes.
 
 ## Git

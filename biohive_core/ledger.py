@@ -179,14 +179,20 @@ class Ledger:
         if caller_zone is not None and t["owner_zone"] != str(caller_zone):
             raise Rejected(f"NOT_OWNER {caller_zone} is not owner of {t['task_id']} ({t['owner_zone']})")
 
-    def _idempotent(self, key: Optional[str], command: str, now: float) -> Optional[dict]:
-        """Return the stored result if this key was applied already, else record it."""
+    def _idempotent(self, key: Optional[str], command: str, now: float, task_id: str, worker_id: str) -> Optional[dict]:
+        """Return the stored result if this key was applied already, else record it. A key is bound to the
+        command, task and worker it was first used for: reusing it for anything else is refused, not
+        answered with another command's result."""
         if key is None:
             return None
-        row = self.db.one("SELECT result FROM ledger_commands WHERE idempotency_key = ?", (key,))
+        row = self.db.one("SELECT command, task_id, worker_id, result FROM ledger_commands WHERE idempotency_key = ?", (key,))
         if row is not None:
+            bound = (row["command"], row["task_id"], row["worker_id"]) if row["task_id"] is not None else (row["command"],)
+            if bound != (command, task_id, worker_id)[:len(bound)]:    # rows from before D27 bind the command only
+                raise Rejected(f"KEY_REUSED {key} belongs to {row['command']} {row['task_id']} by {row['worker_id']}")
             return json.loads(row["result"] or "{}") | {"duplicate": True}
-        self.db.execute("INSERT INTO ledger_commands VALUES (?,?,?,?)", (key, command, None, now))
+        self.db.execute("INSERT INTO ledger_commands (idempotency_key, command, result, sim_time, task_id, worker_id) "
+                        "VALUES (?,?,?,?,?,?)", (key, command, None, now, task_id, worker_id))
         return None
 
     def _store_result(self, key: Optional[str], result: dict) -> None:
@@ -463,14 +469,21 @@ class Ledger:
         return new
 
     def renew_lease(self, task_id: str, worker_id: str, now: float) -> float:
-        """Called by the Resource Agent every lease_renew_s while ACCEPTED / IN_PROGRESS."""
+        """Called by the Resource Agent every lease_renew_s while ACCEPTED / IN_PROGRESS. A lease that has
+        already run out is not revived, even before expire_leases has processed it: the task is no longer
+        the worker's. The check and the update are one statement inside one transaction, so a concurrent
+        expiry or reassignment cannot slip between them."""
         self._check_up()
-        t = self._task_or_raise(task_id)
-        if t["assigned_worker"] != worker_id or S(t["state"]) not in (S.ACCEPTED, S.IN_PROGRESS):
-            raise Rejected(f"CANNOT_RENEW {task_id} by {worker_id} in {t['state']}")
-        lease = now + self.cfg["lease_active_s"]
-        self.db.execute("UPDATE tasks SET lease_expires_sim = ? WHERE task_id = ? AND assigned_worker = ?",
-                        (lease, task_id, worker_id))
+        with self.db.tx():
+            lease = now + self.cfg["lease_active_s"]
+            n = self.db.rowcount(
+                "UPDATE tasks SET lease_expires_sim = ? WHERE task_id = ? AND assigned_worker = ? "
+                "AND state IN ('ACCEPTED', 'IN_PROGRESS') AND (lease_expires_sim IS NULL OR lease_expires_sim >= ?)",
+                (lease, task_id, worker_id, now))
+            if n != 1:
+                t = self._task_or_raise(task_id)
+                raise Rejected(f"CANNOT_RENEW {task_id} by {worker_id} in {t['state']} "
+                               f"(lease to {t['lease_expires_sim']}, now {now})")
         return lease
 
     def confirm_line(self, task_id: str, worker_id: str, qty: int, now: float, key: Optional[str] = None) -> int:
@@ -478,7 +491,7 @@ class Ledger:
         Returns the remaining quantity."""
         self._begin()
         with self.db.tx():
-            prev = self._idempotent(key, "confirm_line", now)
+            prev = self._idempotent(key, "confirm_line", now, task_id, worker_id)
             if prev is not None:
                 return prev.get("remaining", 0)
             t = self._task_or_raise(task_id)
@@ -516,7 +529,7 @@ class Ledger:
         another location, create a new pick task and a cycle count. Returns the new task id (or None)."""
         self._begin()
         with self.db.tx():
-            prev = self._idempotent(key, "report_short", now)
+            prev = self._idempotent(key, "report_short", now, task_id, worker_id)
             if prev is not None:
                 return prev.get("new_task")
             t = self._task_or_raise(task_id)

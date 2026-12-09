@@ -8,7 +8,7 @@
     "sender": "resource-R1",
     "sim_time": 5.0,
     "expires_at_sim": 10.0,
-    "timestamp": "2026-12-06T05:23:11.754108Z",
+    "timestamp": "2026-01-01T00:00:05Z",
     "schema_version": 2,
     "payload": {
       "worker_id": "R1",

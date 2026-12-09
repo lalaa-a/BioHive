@@ -388,3 +388,48 @@ def test_zone_stock_is_a_read_only_view_of_the_zones_racks(L):
     before = L.db.scalar("SELECT SUM(on_hand) FROM inventory")
     L.zone_stock("C")
     assert L.db.scalar("SELECT SUM(on_hand) FROM inventory") == before
+
+
+# ---------------------------------------------------------------- review findings: keys and leases
+def test_an_idempotency_key_is_bound_to_its_command_task_and_worker(L):
+    """A key reused on another task used to return the first task's result and change nothing."""
+    a = plan(L)[0]
+    b = plan(L, order="ORD-2", lines=[("SKU-310", 3)])[0]
+    run_task(L, a, "W1", "A")
+    run_task(L, b, "W10", "D")
+    assert L.confirm_line(a["task_id"], "W1", 1, 2.0, key="k") == 1
+    assert L.confirm_line(a["task_id"], "W1", 1, 2.0, key="k") == 1           # a true replay still answers
+    with pytest.raises(Rejected, match="KEY_REUSED"):
+        L.confirm_line(b["task_id"], "W10", 1, 2.0, key="k")                 # another task and worker
+    with pytest.raises(Rejected, match="KEY_REUSED"):
+        L.report_short(a["task_id"], "W1", 1, 2.0, key="k")                  # another command
+    assert L.task(b["task_id"])["remaining_qty"] == 3                        # nothing applied
+    assert L.confirm_line(b["task_id"], "W10", 1, 2.0, key="k2") == 2
+
+
+def test_a_lease_that_ran_out_is_not_revived(L):
+    """A lease that ended at 31 s could be renewed at 131 s, before expiry had processed it."""
+    t = plan(L)[0]
+    run_task(L, t, "W1", "A", now=1.0)
+    end = L.task(t["task_id"])["lease_expires_sim"]
+    assert L.renew_lease(t["task_id"], "W1", end) == end + L.cfg["lease_active_s"]   # at the deadline: on time
+    end = L.task(t["task_id"])["lease_expires_sim"]
+    with pytest.raises(Rejected, match="CANNOT_RENEW"):
+        L.renew_lease(t["task_id"], "W1", end + 100.0)
+    assert L.task(t["task_id"])["lease_expires_sim"] == end                 # unchanged
+    assert L.expire_leases(end + 100.0)[0]["state"] == "AVAILABLE"
+
+
+def test_a_database_from_before_key_binding_gains_the_columns():
+    """CREATE TABLE IF NOT EXISTS leaves an old ledger_commands as it was; load_schema adds the new columns,
+    and an old row (bound to its command only) still replays."""
+    from biohive_core.db import Db
+    db = Db("sqlite://:memory:")
+    db.execute("CREATE TABLE ledger_commands (idempotency_key TEXT PRIMARY KEY, command TEXT NOT NULL, "
+               "result TEXT, sim_time DOUBLE PRECISION NOT NULL)")
+    db.execute("INSERT INTO ledger_commands VALUES ('old', 'confirm_line', '{\"remaining\": 4}', 1.0)")
+    db.load_schema()
+    assert {"task_id", "worker_id"} <= db.columns("ledger_commands")
+    db.load_schema()                                                # running it again changes nothing
+    row = db.one("SELECT * FROM ledger_commands WHERE idempotency_key = 'old'")
+    assert row["task_id"] is None and row["command"] == "confirm_line"

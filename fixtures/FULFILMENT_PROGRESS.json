@@ -8,7 +8,7 @@
     "sender": "core-services",
     "sim_time": 15.0,
     "expires_at_sim": 45.0,
-    "timestamp": "2026-12-06T05:23:11.871260Z",
+    "timestamp": "2026-01-01T00:00:15Z",
     "schema_version": 2,
     "payload": {
       "order_id": "ORD-1024",

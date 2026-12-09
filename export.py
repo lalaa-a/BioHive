@@ -13,6 +13,8 @@ For the React dashboard:   npx json-schema-to-typescript schemas/*.json -o dashb
 from __future__ import annotations
 
 import json
+import re
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from biohive_contracts import PARAMS, topics
@@ -91,6 +93,9 @@ HAND_WRITTEN = {
 }
 
 
+FIXTURE_EPOCH = datetime(2026, 1, 1, tzinfo=timezone.utc)   # wall clock in fixtures: epoch + sim_time
+
+
 def harvest() -> dict[Event, Envelope]:
     """Run a few scenarios and keep the first delivered envelope of every event type."""
     from biohive_sim.scenarios import SCENARIOS
@@ -119,7 +124,13 @@ def main() -> None:
             env = make_envelope(event, sender, payload, sim_time=120.0, correlation_id=corr)
             topic = topics.topic_for(event, env.payload, zone)
             sources[event.value] = "hand-written"
-        env = env.model_copy(update={"message_id": f"MSG-FIXTURE-{event.value}"})
+        # Fixed id and a timestamp derived from sim time: the fixtures change only when the contract, the
+        # scenarios or the simulator's behaviour do, so CI can check that they are committed and current.
+        # A causation id points at a real message: its id has a random per-process prefix and a counter that
+        # moves whenever a scenario sends one message more or less. Neither belongs in a fixture.
+        cause = env.causation_id and "MSG-FIXTURE-CAUSE"
+        env = env.model_copy(update={"message_id": f"MSG-FIXTURE-{event.value}", "causation_id": cause,
+                                     "timestamp": FIXTURE_EPOCH + timedelta(seconds=env.sim_time)})
         Envelope.model_validate_json(env.model_dump_json())
         (HERE / "fixtures" / f"{event.value}.json").write_text(
             json.dumps({"topic": topic, "envelope": json.loads(env.model_dump_json())}, indent=2) + "\n")

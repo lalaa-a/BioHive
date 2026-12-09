@@ -3,12 +3,12 @@
   "envelope": {
     "message_id": "MSG-FIXTURE-ASSISTANCE_REQUEST",
     "correlation_id": "OFFER-A-0001",
-    "causation_id": "MSG-c1af53e6-002271",
+    "causation_id": "MSG-FIXTURE-CAUSE",
     "event": "ASSISTANCE_REQUEST",
     "sender": "zone-agent-C",
     "sim_time": 70.0,
     "expires_at_sim": 100.0,
-    "timestamp": "2026-12-06T05:23:13.357793Z",
+    "timestamp": "2026-01-01T00:01:10Z",
     "schema_version": 2,
     "payload": {
       "request_id": "OFFER-A-0001",

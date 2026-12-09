@@ -32,9 +32,12 @@ directly from the code. Add new decisions at the end; mark replaced ones instead
 | D24 | Contract net with worker holds before bidding | A worker cannot be promised to two zones | Holds expire after the bid window |
 | D25 | A safety stop puts leased tasks `ON_HOLD` with the lease paused, and stops live in the database | Stops must survive lost messages and restarts, and block reservations as a hard constraint | `safety_stops` table; one retained topic per target (`feat/safety-stop`) |
 | D26 | Agents run on a simulated clock and every run is seeded | Evaluations must be repeatable | Only the MQTT runs are non-deterministic |
+| D27 | An idempotency key is bound to the command, task and worker it was first used for | A reused key used to return another command's result and silently change nothing | `ledger_commands` gains `task_id` and `worker_id`; a mismatch raises `Rejected("KEY_REUSED")` |
+| D28 | A lease that has run out is not renewed, even before `expire_leases` processes it | Expiry must mean the same thing to every agent; a late renewal could revive a task already being reassigned | `renew_lease` checks state, assignee and lease in one conditional update inside a transaction |
 
 D15 to D20 were chosen while fixing the v1 review. D21 to D26 describe v2 as merged in PR #4 and the
-safety stop proposed in `feat/safety-stop`; they await team agreement.
+safety stop proposed in `feat/safety-stop`; they await team agreement. D27 and D28 come from the v2 review's
+Ledger findings and also await agreement.
 
 ## Template
 

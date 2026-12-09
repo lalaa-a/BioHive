@@ -3,12 +3,12 @@
   "envelope": {
     "message_id": "MSG-FIXTURE-CONFIRM",
     "correlation_id": "TASK-501",
-    "causation_id": null,
+    "causation_id": "MSG-FIXTURE-CAUSE",
     "event": "CONFIRM",
     "sender": "resource-R1",
     "sim_time": 1.0,
     "expires_at_sim": 11.0,
-    "timestamp": "2026-12-06T05:23:11.713387Z",
+    "timestamp": "2026-01-01T00:00:01Z",
     "schema_version": 2,
     "payload": {
       "task_id": "TASK-501",

@@ -17,6 +17,10 @@ from typing import Any, Iterator, Optional
 
 SCHEMA = Path(__file__).resolve().parent.parent / "schema.sql"
 
+# Columns added to a table after it was first created. `CREATE TABLE IF NOT EXISTS` leaves an existing
+# table as it is, so load_schema adds these to a database kept from an older version (D27).
+ADDED_COLUMNS = (("ledger_commands", "task_id", "TEXT"), ("ledger_commands", "worker_id", "TEXT"))
+
 
 class Db:
     def __init__(self, url: str):
@@ -106,6 +110,16 @@ class Db:
             self.con.executescript(text)
         else:
             self.con.execute(text)
+        for table, column, sql_type in ADDED_COLUMNS:
+            if column not in self.columns(table):
+                self.execute(f"ALTER TABLE {table} ADD COLUMN {column} {sql_type}")
+
+    def columns(self, table: str) -> set[str]:
+        if self.kind == "sqlite":
+            return {r["name"] for r in self.all(f"PRAGMA table_info({table})")}
+        return {r["column_name"] for r in self.all(
+            "SELECT column_name FROM information_schema.columns WHERE table_name = ? AND table_schema = current_schema()",
+            (table,))}
 
     def close(self) -> None:
         self.con.close()
