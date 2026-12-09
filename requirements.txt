@@ -1,13 +1,8 @@
-pydantic>=2.5
-networkx>=3.0
-numpy>=1.24
-scipy>=1.10
+-r requirements-server.txt   # what the hosted server needs; the rest is for tests and tools
 pytest>=7.0
 hypothesis>=6.0
 optuna>=3.5          # tune.py (offline tuning, M1 L4)
-# dashboard API (biohive_api); httpx2 is used by its tests (Starlette TestClient)
-fastapi>=0.115
-uvicorn[standard]>=0.30
+# httpx2 is used by the API tests (Starlette TestClient)
 httpx2>=2.18
 # optional: PostgreSQL (mode B / BIOHIVE_PG_URL tests) and a real MQTT 5 broker (BIOHIVE_MQTT tests)
 psycopg[binary]>=3.1

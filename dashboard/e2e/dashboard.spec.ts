@@ -1,5 +1,6 @@
 // End-to-end: every operator action in the dashboard, against the real API and simulation.
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
+import { AS_OPERATOR } from './tokens'
 
 type Worker = { id: string; zone: string; alive: boolean; halted: string | null }
 type State = {
@@ -13,11 +14,11 @@ type State = {
 }
 
 const post = async (request: APIRequestContext, path: string, data?: unknown) => {
-  const r = await request.post(path, { data })
+  const r = await request.post(path, { data, headers: AS_OPERATOR })
   expect(r.ok(), `${path}: ${r.status()} ${await r.text()}`).toBeTruthy()
   return r.json()
 }
-const state = async (request: APIRequestContext): Promise<State> => (await request.get('/api/state')).json()
+const state = async (request: APIRequestContext): Promise<State> => (await request.get('/api/state', { headers: AS_OPERATOR })).json()
 const order = (request: APIRequestContext, sku = 'SKU-101', quantity = 1) =>
   post(request, '/api/orders', { lines: [{ sku, quantity }], priority: 'NORMAL' })
 
@@ -70,7 +71,7 @@ test('an order from the dialog is picked to ready', async ({ page, request }) =>
 })
 
 test('an order larger than the stock is rejected with its reason', async ({ page, request }) => {
-  const layout = await (await request.get('/api/layout')).json()
+  const layout = await (await request.get('/api/layout', { headers: AS_OPERATOR })).json()
   const p = layout.products.find((x: { available: number }) => x.available > 0 && x.available < 50)
   test.skip(!p, 'every SKU has 50 or more in stock')
   await page.getByRole('button', { name: 'New order' }).click()
@@ -293,7 +294,7 @@ test('events feed, filters and freeze; decisions; KPIs', async ({ page, request 
   await expect(page.getByText('ASSIGN').first()).toBeVisible()
   await tab(page, 'KPIs')
   await expect(page.getByText('Order time p50')).toBeVisible()
-  await expect.poll(async () => (await (await request.get('/api/kpis')).json()).orders).toBe(1)
+  await expect.poll(async () => (await (await request.get('/api/kpis', { headers: AS_OPERATOR })).json()).orders).toBe(1)
 })
 
 test('3D view: toggles, labels every zone, is remembered, and back to 2D', async ({ page }) => {

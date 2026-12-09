@@ -1,0 +1,7 @@
+# The simulator and the API, as the Docker image installs them (docs/hosting.md).
+pydantic>=2.5
+networkx>=3.0
+numpy>=1.24
+scipy>=1.10
+fastapi>=0.115
+uvicorn[standard]>=0.30

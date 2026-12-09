@@ -128,7 +128,17 @@ export type TaskDetail = {
   decisions: Decision[]
 }
 
-export class ApiError extends Error {}
+export class ApiError extends Error {
+  status: number
+  constructor(message: string, status: number) {
+    super(message)
+    this.status = status
+  }
+}
+
+/** Fired when the API says the session is gone, so the app shows the sign-in screen again. */
+export const SIGNED_OUT = 'biohive:signed-out'
+
 
 async function call<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
@@ -143,7 +153,8 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
     } catch {
       /* not JSON */
     }
-    throw new ApiError(detail)
+    if (res.status === 401 && path !== '/api/login') window.dispatchEvent(new Event(SIGNED_OUT))
+    throw new ApiError(detail, res.status)
   }
   return res.json() as Promise<T>
 }
@@ -151,7 +162,13 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
 const post = <T>(path: string, body?: unknown) =>
   call<T>(path, { method: 'POST', body: body === undefined ? undefined : JSON.stringify(body) })
 
+export type Role = 'operator' | 'viewer'
+export type Session = { auth: boolean; role: Role | null }
+
 export const api = {
+  session: () => call<Session>('/api/session'),
+  login: (token: string) => post<{ role: Role }>('/api/login', { token }),
+  logout: () => post<{ ok: boolean }>('/api/logout'),
   control: (body: { action: string; speed?: number; seed?: number; controller?: string; per_min?: number }) =>
     post<SystemInfo>('/api/control', body),
   submitOrder: (body: { lines: { sku: string; quantity: number }[]; priority: Priority; prefer_zones?: string[] }) =>
@@ -166,6 +183,11 @@ export const api = {
   task: (id: string) => call<TaskDetail>(`/api/tasks/${encodeURIComponent(id)}`),
   decisions: (limit = 100) => call<Decision[]>(`/api/decisions?limit=${limit}`),
 }
+
+export const useSession = () => useQuery({ queryKey: ['session'], queryFn: api.session, staleTime: Infinity })
+
+/** Only an operator may act; a viewer sees the same dashboard without its controls. */
+export const useCanAct = () => useSession().data?.role === 'operator'
 
 export const useSnapshot = () =>
   useQuery({ queryKey: ['state'], queryFn: () => call<Snapshot>('/api/state'), refetchInterval: 400,

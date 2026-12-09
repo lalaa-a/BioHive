@@ -1,0 +1,6 @@
+# HTTPS for the dashboard: Caddy gets the certificate for the domain and forwards everything,
+# the live WebSocket feed included, to the app.
+{$BIOHIVE_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy app:8000
+}

@@ -9,7 +9,7 @@ from biohive_api import server
 def client():
     server.runner.reset(1, "BIOHIVE")
     server.runner.paused, server.runner.arrivals_per_min = True, 0.0     # tests step time themselves
-    with TestClient(server.app) as c:
+    with TestClient(server.app, base_url="http://localhost", client=("127.0.0.1", 50000)) as c:      # local mode: this machine
         yield c
 
 
@@ -64,7 +64,7 @@ def test_fault_injection_and_validation(client):
 
 def test_stream_sends_bus_messages(client):
     client.post("/api/orders", json={"lines": [{"sku": "SKU-205", "quantity": 1}]})
-    with client.websocket_connect("/api/stream") as ws:
+    with client.websocket_connect("ws://localhost/api/stream") as ws:
         first = ws.receive_json()                  # what happened before the client connected
         assert first["type"] == "backlog"
         run(client, 3)
@@ -122,7 +122,7 @@ def test_a_stop_sent_while_the_database_is_down_is_pending(client):
 def test_cross_origin_actions_are_refused(client):
     r = client.post("/api/orders/random?n=1", headers={"origin": "https://evil.example"})
     assert r.status_code == 403
-    assert client.post("/api/orders/random?n=1", headers={"origin": "http://testserver"}).status_code == 200
+    assert client.post("/api/orders/random?n=1", headers={"origin": "http://localhost"}).status_code == 200
 
 
 def test_partition_shows_in_the_snapshot_and_slots_in_the_layout(client):

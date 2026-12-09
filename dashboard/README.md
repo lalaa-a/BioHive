@@ -15,6 +15,10 @@ pip install -r requirements.txt
 uvicorn biohive_api.server:app --port 8000
 ```
 
+Locally there is no sign-in, and the API answers only this machine. To host it for others, with operator and
+viewer tokens and HTTPS, see [../docs/hosting.md](../docs/hosting.md): the dashboard then opens on a sign-in
+screen, and a viewer gets the same views without the controls.
+
 Then either open the built dashboard at http://localhost:8000 (run `npm run build` before starting the API: it
 looks for `dist/` once, at start), or develop with hot reload:
 
@@ -32,7 +36,7 @@ npm run dev          # http://localhost:5173; /api and the WebSocket are proxied
 | `npm run build` | Type-check and build to `dist/` (served by the API when present) |
 | `npm run lint` | oxlint |
 | `npm run gen:types` | Regenerate `src/types/contract.ts` from `../schemas/*.json` |
-| `npm run test:e2e` | Build, start the API on port 8010 and run the Playwright tests in `e2e/` (set `BIOHIVE_PYTHON` to the Python that has `requirements.txt`; run `npx playwright install chromium` once) |
+| `npm run test:e2e` | Build, start the API on port 8010 with test tokens, sign in once (`e2e/auth.setup.ts`) and run the Playwright tests in `e2e/` (set `BIOHIVE_PYTHON` to the Python that has `requirements.txt`; run `npx playwright install chromium` once) |
 
 Run `npm run gen:types` after `python export.py` changes the schemas. Do not edit `src/types/contract.ts` by hand.
 
