@@ -11,7 +11,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from '@/components/ui/input'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
-import { api, fmtTime, type OrderRow, type Snapshot, type TaskRow } from '@/lib/api'
+import { api, fmtTime, type OrderRow, type Snapshot, type TaskRow, useCanAct } from '@/lib/api'
 
 const FINAL_ORDER = new Set(['READY_FOR_DISPATCH', 'DISPATCHED', 'CANCELLED', 'FAILED'])
 const FINAL_TASK = new Set(['COMPLETED', 'CANCELLED', 'FAILED'])
@@ -28,6 +28,7 @@ export function WorkPanel({ snap }: { snap: Snapshot }) {
   const [taskId, setTaskId] = useState<string | null>(null)
   const [detailOpen, setDetailOpen] = useState(false)
 
+  const canAct = useCanAct()
   const orderCols = useMemo<Columns<OrderRow>>(() => oh.columns([
     oh.accessor('order_id', { header: 'Order', cell: (c) => mono(c.getValue()) }),
     oh.accessor('priority', { header: 'Priority', cell: (c) => <StateBadge value={c.getValue()} /> }),
@@ -39,14 +40,14 @@ export function WorkPanel({ snap }: { snap: Snapshot }) {
     oh.display({
       id: 'actions',
       header: '',
-      cell: (c) => FINAL_ORDER.has(c.row.original.status) ? null : (
+      cell: (c) => !canAct || FINAL_ORDER.has(c.row.original.status) ? null : (
         <Button size="icon-xs" variant="ghost" aria-label={`Cancel ${c.row.original.order_id}`}
                 onClick={(e) => { e.stopPropagation(); cancel(c.row.original.order_id) }}>
           <Ban />
         </Button>
       ),
     }),
-  ]), [])
+  ]), [canAct])
 
   const taskCols = useMemo<Columns<TaskRow>>(() => th.columns([
     th.accessor('task_id', { header: 'Task', cell: (c) => mono(c.getValue()) }),

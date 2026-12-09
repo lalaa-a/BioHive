@@ -1,0 +1,35 @@
+# The hosted dashboard: the app behind Caddy, which gets and renews the HTTPS certificate (docs/hosting.md).
+#   cp deploy/hosting/.env.example deploy/hosting/.env      # then set the domain and the tokens
+#   docker compose -f deploy/hosting/compose.yml --env-file deploy/hosting/.env up -d --build
+services:
+  app:
+    build: ../..
+    restart: unless-stopped
+    environment:
+      BIOHIVE_TOKEN: ${BIOHIVE_TOKEN:?set BIOHIVE_TOKEN in deploy/hosting/.env}
+      BIOHIVE_VIEW_TOKEN: ${BIOHIVE_VIEW_TOKEN:-}
+      FORWARDED_ALLOW_IPS: "*"           # trust Caddy's X-Forwarded-*: the app's port is not published
+    expose: ["8000"]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports: ["80:80", "443:443", "443:443/udp"]
+    environment:
+      BIOHIVE_DOMAIN: ${BIOHIVE_DOMAIN:?set BIOHIVE_DOMAIN in deploy/hosting/.env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on: [app]
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]          # ports 80 and 443
+    security_opt: ["no-new-privileges:true"]
+
+volumes:
+  caddy_data:
+  caddy_config:

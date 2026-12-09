@@ -26,7 +26,7 @@ It contains:
 
 ```bash
 pip install -r requirements.txt
-python -m pytest -q                         # 169 pass; 46 Postgres and MQTT tests skip without their servers
+python -m pytest -q                         # 181 pass; 46 Postgres and MQTT tests skip without their servers
 python run_demo.py                          # ORD-1024 through zones A, C and D
 python run_demo.py --scenario workload-spike --decisions     # contract net, with every decision explained
 python run_demo.py --list                   # all 19 scenarios
@@ -50,7 +50,7 @@ With PostgreSQL and Mosquitto running (`docker compose up -d`):
 
 ```bash
 BIOHIVE_PG_URL=postgresql://biohive:biohive@localhost:5432/biohive \
-BIOHIVE_MQTT=localhost:1883 python -m pytest -q          # all 215 tests, the ledger tests on both databases
+BIOHIVE_MQTT=localhost:1883 python -m pytest -q          # all 227 tests, the ledger tests on both databases
 ```
 
 ## Dashboard
@@ -62,6 +62,9 @@ uvicorn biohive_api.server:app --port 8000      # runs the simulation in real ti
 
 The dashboard shows the floor, orders, tasks, zones, the bus and agent decisions, and lets an operator submit
 orders, inject faults and send safety stops. See [dashboard/README.md](dashboard/README.md).
+
+Without tokens it answers only this machine. To host it for others (operator and viewer tokens, HTTPS through
+Caddy, a Docker image), see [docs/hosting.md](docs/hosting.md).
 
 ## How it fits together
 
@@ -114,7 +117,7 @@ These parts of the spec have contracts, tables or configuration keys, but no wor
 - **Safety sensors (16).** Stops come from an operator (`Simulation.safety_stop`, or SAFETY_STOP from the dashboard). Nothing detects a hazard and raises a stop by itself.
 - **Mode B as separate processes.** Every message can go through a real Mosquitto broker (`Simulation(mqtt=...)`), but all agents still run in one process on the sim clock. The next step is one launcher per agent, a scaled real-time clock and PostgreSQL.
 - **Multi-line tasks.** A task is still one order line; batching groups tasks, it does not merge them.
-- **Dashboard (15), API gateway (18), Security (20).** The JSON Schemas in `schemas/` are ready for generating TypeScript types, and `deploy/acl.conf` holds the per-agent topic ACLs.
+- **Security (20), beyond the dashboard.** The dashboard and API have shared operator and viewer tokens ([docs/hosting.md](docs/hosting.md)), not user accounts. The broker still runs without passwords; `deploy/acl.conf` holds the per-agent topic ACLs, not yet enforced.
 
 ## Results: a warning before you read them
 
@@ -158,9 +161,10 @@ The saved tables and a written summary are in [results/README.md](results/README
 | `test_zone_recovery.py` | A zone crash during an open advertisement, a held worker, custody and an in-flight CONFIRM. |
 | `test_learning.py` | Estimators, persistence and warm start, travel learning, the seasonal queue forecast, the bandit, the audit registry. |
 | `test_api.py` | The dashboard API: orders picked to ready, safety stop and clear, a stop lost on the bus reported as 503, a stop sent while the ledger is down reported as pending, command parameters checked before anything is published (including a partition of a zone with itself), the network partition shown in the snapshot, cross-origin actions refused, the live stream and reset. |
-| `dashboard/e2e/` | 23 browser tests (Playwright) of every operator action against the real API: orders (accepted, rejected, cancelled, random, arrivals), pause, step, speed and reset, all three baselines, every fault control (a hidden-stock fault checks only that it is applied), every safety-stop scope including a lost and a pending stop, task detail, events, decisions, KPIs, the 3D view, theme, an unreachable API and a narrow screen. Each test also fails on any page error or ledger invariant violation. Run with `cd dashboard && BIOHIVE_PYTHON=python npm run test:e2e`. |
+| `test_auth.py` | Hosting: tokens checked at start, nothing but sign-in reachable without a session, operator and viewer roles (a viewer's actions refused), bearer tokens, forged, expired and stale sessions refused, the guessing limit (sign-in and bearer tokens), malformed credentials refused without a crash, local mode answering only this machine and refusing DNS rebinding, a trusted proxy without a token refused at start, health failing on a simulation error, security headers. |
+| `dashboard/e2e/` | 25 browser tests (Playwright) against the real API, run hosted with tokens: sign-in (a wrong token, reload, sign-out), a viewer with no controls whose actions are refused, and every operator action: orders (accepted, rejected, cancelled, random, arrivals), pause, step, speed and reset, all three baselines, every fault control (a hidden-stock fault checks only that it is applied), every safety-stop scope including a lost and a pending stop, task detail, events, decisions, KPIs, the 3D view, theme, an unreachable API and a narrow screen. Each test also fails on any page error or ledger invariant violation. Run with `cd dashboard && BIOHIVE_PYTHON=python npm run test:e2e`. |
 
-CI (`.github/workflows/ci.yml`) runs all of this on every pull request: pytest on SQLite, PostgreSQL 16 and Mosquitto, every demo scenario, then the dashboard's lint, generated-type check, build and end-to-end tests.
+CI (`.github/workflows/ci.yml`) runs all of this on every pull request: pytest on SQLite, PostgreSQL 16 and Mosquitto, every demo scenario, then the dashboard's lint, generated-type check, build and end-to-end tests, and finally builds the Docker image and checks that it runs read-only and asks for a token.
 
 ## Team ownership (spec §18.3)
 

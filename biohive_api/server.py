@@ -6,6 +6,9 @@ from that one thread: no locks, and SQLite stays safe.
 
     uvicorn biohive_api.server:app --port 8000        # then open the dashboard (dashboard/README.md)
 
+Without tokens it serves this machine only; set BIOHIVE_TOKEN to host it (biohive_api/auth.py,
+docs/hosting.md).
+
 Reads come from the database (the authority), never from remembered messages: task messages expire
 after 30 s, so a dashboard opened late would otherwise miss state. Actions go in the way an operator's
 would: orders through core services, faults as SIM_COMMAND, safety stops as SAFETY_STOP on the bus.
@@ -23,11 +26,13 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal, Optional
 
-from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Query, Request, Response, WebSocket, WebSocketDisconnect
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
+from biohive_api.auth import COOKIE, SESSION_S, Auth, is_local_host, is_loopback, session_expiry
 from biohive_contracts import Controller, Event, Priority, topics
 from biohive_contracts.enums import SafetyScope
 from biohive_sim.sim import Simulation
@@ -41,6 +46,8 @@ COMMANDS = {"MAKE_UNAVAILABLE", "RESTORE", "DISCONNECT_COORDINATOR", "DISCONNECT
 SPEEDS = (0.5, 1, 2, 5, 10, 20)
 FEED_LIMIT = 400                     # messages sent to a client that connects late
 CLIENT_QUEUE = 256                   # batches a slow browser may fall behind before it is dropped
+MAX_STREAMS = 64                     # live feeds open at once; more are refused until one closes
+AUTH = Auth.from_env()               # refuses to start on a malformed token
 log = logging.getLogger("biohive_api")
 
 
@@ -230,7 +237,11 @@ async def lifespan(app: FastAPI):
     task.cancel()
 
 
-app = FastAPI(title="BioHive API", lifespan=lifespan)
+_hidden = {"docs_url": None, "redoc_url": None, "openapi_url": None} if AUTH.enabled else {}
+app = FastAPI(title="BioHive API", lifespan=lifespan, **_hidden)
+
+OPEN_PATHS = {"/api/health", "/api/session", "/api/login", "/api/logout"}   # reachable before signing in
+LOCAL_ONLY = "local mode serves only this machine; set BIOHIVE_TOKEN to host it (docs/hosting.md)"
 
 
 def _same_origin(origin: Optional[str], host: Optional[str]) -> bool:
@@ -238,11 +249,86 @@ def _same_origin(origin: Optional[str], host: Optional[str]) -> bool:
     return origin is None or (host is not None and origin.split("://", 1)[-1] == host)
 
 
-@app.middleware("http")
-async def reject_cross_origin(request: Request, call_next):
-    if request.method != "GET" and not _same_origin(request.headers.get("origin"), request.headers.get("host")):
+def _refusal(request: Request) -> Optional[JSONResponse]:
+    if request.method not in ("GET", "HEAD") and not _same_origin(request.headers.get("origin"), request.headers.get("host")):
         return JSONResponse({"detail": "cross-origin request refused"}, status_code=403)
-    return await call_next(request)
+    client = request.client.host if request.client else "?"
+    if not AUTH.enabled and not (is_loopback(client) and is_local_host(request.headers.get("host"))):
+        return JSONResponse({"detail": LOCAL_ONLY}, status_code=403)
+    path = request.url.path
+    if path.startswith("/api/") and path not in OPEN_PATHS:
+        role = AUTH.role(request.headers, request.cookies, client)
+        if role is None:
+            return JSONResponse({"detail": "sign in first"}, status_code=401)
+        if request.method not in ("GET", "HEAD") and role != "operator":
+            return JSONResponse({"detail": "viewers can watch but not act"}, status_code=403)
+    return None
+
+
+@app.middleware("http")
+async def guard(request: Request, call_next):
+    response = _refusal(request) or await call_next(request)
+    host = request.headers.get("host", "")
+    h = response.headers
+    h["Content-Security-Policy"] = (
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
+        f"font-src 'self' data:; connect-src 'self' ws://{host} wss://{host}; worker-src 'self' blob:; "
+        "object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
+    h["X-Content-Type-Options"] = "nosniff"
+    h["X-Frame-Options"] = "DENY"
+    h["Referrer-Policy"] = "no-referrer"
+    h["Cross-Origin-Opener-Policy"] = "same-origin"
+    if request.url.scheme == "https":
+        h["Strict-Transport-Security"] = "max-age=31536000"
+    if request.url.path.startswith("/api/"):
+        h["Cache-Control"] = "no-store"
+    return response
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_request(request: Request, exc: RequestValidationError) -> JSONResponse:
+    """422 without echoing the input back: it may hold a token, or text that cannot be encoded."""
+    detail = "; ".join(f"{'.'.join(str(x) for x in e.get('loc', ())[1:]) or 'body'}: {e.get('msg', 'invalid')}"
+                       for e in exc.errors())
+    return JSONResponse({"detail": detail}, status_code=422)
+
+
+class LoginIn(BaseModel):
+    token: str = Field(min_length=1, max_length=512)
+
+
+@app.get("/api/health")
+async def health() -> JSONResponse:
+    ok = runner.error is None                      # 503 makes the container's healthcheck fail
+    return JSONResponse({"ok": ok}, status_code=200 if ok else 503)
+
+
+@app.get("/api/session")
+async def session(request: Request) -> dict:
+    client = request.client.host if request.client else "?"
+    return {"auth": AUTH.enabled, "role": AUTH.role(request.headers, request.cookies, client)}
+
+
+@app.post("/api/login")
+async def login(body: LoginIn, request: Request, response: Response) -> dict:
+    if not AUTH.enabled:
+        return {"role": "operator"}
+    client = request.client.host if request.client else "?"
+    if AUTH.locked_out(client):
+        raise HTTPException(429, "too many wrong tokens; wait a few minutes")
+    role = AUTH.role_for_token(body.token)
+    if role is None:
+        AUTH.failed(client)
+        raise HTTPException(401, "wrong token")
+    response.set_cookie(COOKIE, AUTH.issue(role), max_age=SESSION_S, path="/", httponly=True,
+                        samesite="strict", secure=request.url.scheme == "https")
+    return {"role": role}
+
+
+@app.post("/api/logout")
+async def logout(response: Response) -> dict:
+    response.delete_cookie(COOKIE, path="/")
+    return {"ok": True}
 
 
 class ControlIn(BaseModel):
@@ -351,7 +437,7 @@ async def submit_order(o: OrderIn) -> dict:
 
 
 @app.post("/api/orders/random")
-async def random_orders(n: int = 1) -> list[dict]:
+async def random_orders(n: int = Query(1, ge=1, le=50)) -> list[dict]:
     return [{"order_id": oid, "accepted": ok, "reason": why}
             for oid, ok, why in (runner.random_order() for _ in range(max(1, min(n, 50))))]
 
@@ -451,8 +537,16 @@ async def safety(action: Literal["stop", "clear"], s: SafetyIn) -> dict:
 
 @app.websocket("/api/stream")
 async def stream(ws: WebSocket) -> None:
-    if not _same_origin(ws.headers.get("origin"), ws.headers.get("host")):
+    client = ws.client.host if ws.client else "?"
+    local_ok = is_loopback(client) and is_local_host(ws.headers.get("host"))
+    if not _same_origin(ws.headers.get("origin"), ws.headers.get("host")) \
+            or (not AUTH.enabled and not local_ok) or AUTH.role(ws.headers, ws.cookies, client) is None:
         await ws.close(code=1008)
+        return
+    # A feed opened with a session ends when the session does (bearer tokens do not expire).
+    expires = session_expiry(ws.cookies.get(COOKIE)) if AUTH.enabled and "authorization" not in ws.headers else None
+    if len(runner.clients) >= MAX_STREAMS:
+        await ws.close(code=1013)
         return
     await ws.accept()
     q: asyncio.Queue = asyncio.Queue(maxsize=CLIENT_QUEUE)
@@ -462,7 +556,17 @@ async def stream(ws: WebSocket) -> None:
     runner.clients[ws] = q
 
     async def sender():
-        while (text := await q.get()) is not None:
+        while True:
+            left = None if expires is None else expires - time.time()
+            if left is not None and left <= 0:
+                await ws.close(code=1008)          # the session ended; the browser signs in again
+                return
+            try:
+                text = await asyncio.wait_for(q.get(), timeout=left)
+            except TimeoutError:
+                continue
+            if text is None:
+                break
             await ws.send_text(text)
         await ws.close(code=1013)                  # fell too far behind; the browser reconnects
 

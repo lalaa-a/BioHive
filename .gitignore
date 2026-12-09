@@ -5,3 +5,6 @@ __pycache__/
 .hypothesis/
 results*.csv
 .playwright-mcp/
+.env
+.env.*
+!.env.example
