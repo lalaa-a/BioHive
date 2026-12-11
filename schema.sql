@@ -276,12 +276,15 @@ CREATE UNIQUE INDEX IF NOT EXISTS ux_one_batch_slot_per_worker ON task_assignmen
 CREATE UNIQUE INDEX IF NOT EXISTS ux_one_queued_task_per_worker ON task_assignments(worker_id)
     WHERE released_sim IS NULL AND queued = 1;
 
--- v2: every ledger command with an idempotency key is applied at most once.
+-- v2: every ledger command with an idempotency key is applied at most once. The key is bound to the
+-- command, task and worker it was first used for; reusing it for anything else is refused.
 CREATE TABLE IF NOT EXISTS ledger_commands (
     idempotency_key TEXT PRIMARY KEY,
     command         TEXT NOT NULL,
     result          TEXT,
-    sim_time        DOUBLE PRECISION NOT NULL
+    sim_time        DOUBLE PRECISION NOT NULL,
+    task_id         TEXT,
+    worker_id       TEXT
 );
 
 -- ------------------------------------------------------- agents / signals (05, 06, 25)

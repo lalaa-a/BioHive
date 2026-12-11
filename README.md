@@ -26,7 +26,7 @@ It contains:
 
 ```bash
 pip install -r requirements.txt
-python -m pytest -q                         # 181 pass; 46 Postgres and MQTT tests skip without their servers
+python -m pytest -q                         # 184 pass; 48 Postgres and MQTT tests skip without their servers
 python run_demo.py                          # ORD-1024 through zones A, C and D
 python run_demo.py --scenario workload-spike --decisions     # contract net, with every decision explained
 python run_demo.py --list                   # all 19 scenarios
@@ -50,7 +50,7 @@ With PostgreSQL and Mosquitto running (`docker compose up -d`):
 
 ```bash
 BIOHIVE_PG_URL=postgresql://biohive:biohive@localhost:5432/biohive \
-BIOHIVE_MQTT=localhost:1883 python -m pytest -q          # all 227 tests, the ledger tests on both databases
+BIOHIVE_MQTT=localhost:1883 python -m pytest -q          # all 232 tests, the ledger tests on both databases
 ```
 
 ## Dashboard

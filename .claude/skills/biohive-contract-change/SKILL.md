@@ -46,7 +46,7 @@ python -m pytest -q
 python run_demo.py --scenario happy
 docker compose up -d && BIOHIVE_PG_URL=postgresql://biohive:biohive@localhost:5432/biohive \
   BIOHIVE_MQTT=localhost:1883 python -m pytest -q
-git diff --stat        # commit the fixtures, schemas and config that really changed, with the code
+git status --short     # export.py is deterministic: commit every file it changed or added, with the code (CI checks)
 ```
 
 Update `biohive_contracts/README.md` and `how_it_works.md` if counts, topics or rules changed.

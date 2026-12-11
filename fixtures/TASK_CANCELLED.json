@@ -8,7 +8,7 @@
     "sender": "core-services",
     "sim_time": 120.0,
     "expires_at_sim": 150.0,
-    "timestamp": "2026-12-06T05:23:22.024582Z",
+    "timestamp": "2026-01-01T00:02:00Z",
     "schema_version": 2,
     "payload": {
       "task_id": "TASK-503",

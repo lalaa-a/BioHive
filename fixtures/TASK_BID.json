@@ -3,12 +3,12 @@
   "envelope": {
     "message_id": "MSG-FIXTURE-TASK_BID",
     "correlation_id": "TASK-514",
-    "causation_id": "MSG-abdf8bbc-000899",
+    "causation_id": "MSG-FIXTURE-CAUSE",
     "event": "TASK_BID",
     "sender": "zone-agent-D",
     "sim_time": 1.0,
     "expires_at_sim": 6.0,
-    "timestamp": "2026-12-06T05:23:12.312429Z",
+    "timestamp": "2026-01-01T00:00:01Z",
     "schema_version": 2,
     "payload": {
       "bid_id": "BID-D-HOLD-000001",

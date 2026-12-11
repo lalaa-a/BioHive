@@ -8,7 +8,7 @@
     "sender": "zone-agent-A",
     "sim_time": 33.0,
     "expires_at_sim": 63.0,
-    "timestamp": "2026-12-06T05:23:20.866473Z",
+    "timestamp": "2026-01-01T00:00:33Z",
     "schema_version": 2,
     "payload": {
       "zone": "A",

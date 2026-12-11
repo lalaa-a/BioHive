@@ -33,10 +33,11 @@ jobs:
           BIOHIVE_PG_URL: postgresql://biohive:biohive@localhost:5432/biohive
           BIOHIVE_MQTT: localhost:1883
         run: python -m pytest -q
-      - name: Generated schemas and config are committed and current
+      - name: Generated schemas, config and fixtures are committed and current
         run: |
           python export.py
-          git diff --exit-code -- schemas config   # fixtures carry wall-clock timestamps
+          git status --porcelain -- schemas config fixtures      # new files count too, not only changed ones
+          test -z "$(git status --porcelain -- schemas config fixtures)"
       - name: Every demo scenario finishes with no invariant violation or contract error
         run: |
           for s in $(python run_demo.py --list | awk 'NF {print $1}'); do
