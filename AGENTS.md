@@ -3,7 +3,8 @@
 BioHive (BIO-HIVE v2.0) is an agentic logistics orchestration system for a four-zone demo warehouse
 with 16 resources (12 people, 4 robots). The repository holds the shared contract, the Ledger over
 SQLite or PostgreSQL, the reference agents, a deterministic simulator, and an evaluation against
-central baselines. There is no dashboard or REST API yet.
+central baselines. An operator dashboard (`dashboard/`, React) runs on a live API (`biohive_api/`, FastAPI)
+that drives the simulator in real time, and can be hosted behind token sign-in and HTTPS.
 
 ## Read first
 
@@ -15,6 +16,8 @@ central baselines. There is no dashboard or REST API yet.
 | Why it is built this way | `docs/decisions.md`, `docs/member1_decisions.md` |
 | What to work on | `docs/tasks.md` |
 | Known problems | `docs/architecture-review.md` |
+| The dashboard and its API | `dashboard/README.md`, `biohive_api/server.py` |
+| Hosting the dashboard | `docs/hosting.md` |
 | v1 to v2 changes | `MIGRATION_v1_to_v2.md` |
 
 ## Commands
@@ -28,6 +31,8 @@ python run_demo.py --list                   # every scenario; run one with --sce
 python export.py                            # after any contract or config change
 docker compose up -d                        # PostgreSQL 16 and Mosquitto for the skipped tests:
 BIOHIVE_PG_URL=postgresql://biohive:biohive@localhost:5432/biohive BIOHIVE_MQTT=localhost:1883 python -m pytest -q
+(cd dashboard && npm ci && npm run build)   # then: uvicorn biohive_api.server:app --port 8000
+(cd dashboard && BIOHIVE_PYTHON=python npm run test:e2e)   # browser tests against the real API
 ```
 
 ## Rules

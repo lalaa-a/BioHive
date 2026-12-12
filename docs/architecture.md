@@ -8,8 +8,8 @@ with an in-memory bus or a real MQTT 5 broker, on SQLite or PostgreSQL 16.
 ## Components
 
 ```text
- Global coordinator          Core services                      Dashboard / API   (not built)
- plans orders into tasks,    orders, lease and hold expiry,     Safety agent      (feat/safety-stop)
+ Global coordinator          Core services                      Dashboard and API (biohive_api/, dashboard/)
+ plans orders into tasks,    orders, lease and hold expiry,     Safety agent      (biohive_sim/safety.py)
  ranks zones on escalation   worker telemetry, fulfilment
             \                      |
  ============ message bus: MQTT 5 topics (in-memory in mode A) ============
@@ -31,6 +31,8 @@ with an in-memory bus or a real MQTT 5 broker, on SQLite or PostgreSQL 16.
 | Core services | `services.py` | Order intake and cancellation, lease and hold expiry each tick, worker telemetry and offline detection, fulfilment, dispatch |
 | Global coordinator | `services.py` | Plans accepted orders into tasks by forecast zone load, sends priority updates, ranks zones when a task is escalated. Never picks workers |
 | Ledger | `biohive_core/ledger.py` | The only writer of shared state |
+| Safety agent | `safety.py` | Records SAFETY_STOP and SAFETY_CLEAR in the database through the Ledger; covered leased tasks go ON_HOLD with the lease paused and their workers halt; a reconcile every tick means a lost message or a restart cannot leave work stuck |
+| API and dashboard | `biohive_api/server.py`, `dashboard/` | Runs one simulation in real time; reads state from the database, forwards the bus over a WebSocket, and sends orders, faults (SIM_COMMAND) and safety stops as an operator would. Token sign-in when hosted (`docs/hosting.md`) |
 | Baselines | `baselines.py` | B1 greedy and B2 Hungarian central controllers with the same cost function; B3 is BioHive without cooperation |
 | Invariant monitor, KPIs | `invariants.py`, `kpis.py` | A run fails on any invariant violation |
 
@@ -100,12 +102,12 @@ pre-emption does not count.
 
 `biohive/zones/<Z>/{status,forecast,tasks,advertisements,bids,assistance,inventory,signals/<key>}`,
 `biohive/resources/<R>/{status,location,commands,progress}`, `biohive/global/*`,
-`biohive/movement/*`, `biohive/safety`, `biohive/decisions/<agent>`, `biohive/agents/<agent>/heartbeat`
+`biohive/movement/*`, `biohive/safety/<scope>-<target>`, `biohive/decisions/<agent>`, `biohive/agents/<agent>/heartbeat`
 and `biohive/sim`. Retained messages always carry an expiry. Per-agent ACLs for a production broker
 are in `deploy/acl.conf`.
 
 ## Not built
 
-Space-time movement reservations and deadlock detection; agents as separate processes (mode B); a
-Safety agent and hazard detection (in progress on `feat/safety-stop`); multi-line tasks; the
-dashboard, API gateway and broker security. See `README.md`, section "Not implemented yet".
+Space-time movement reservations and deadlock detection; agents as separate processes (mode B);
+hazard detection that raises a safety stop by itself; multi-line tasks; broker security; per-person
+accounts for the dashboard. See `README.md`, section "Not implemented yet", and `docs/tasks.md`.

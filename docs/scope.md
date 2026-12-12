@@ -19,13 +19,15 @@ depend on a single central controller, and show by evaluation where that beats c
 
 ## Planned, not built
 
-- Safety agent (in progress on `feat/safety-stop`) and hazard detection
+- Hazard detection that raises a safety stop by itself (the safety agent and operator stops are built)
 - Space-time movement reservations and deadlock detection
 - Agents as separate processes on a real-time clock (mode B)
 - Multi-line tasks
-- REST API over the database (spec component 18)
-- Dashboard with simulation controls (spec component 15)
 - Broker security: passwords and the ACLs in `deploy/acl.conf` (spec component 20)
+- Per-person accounts for the dashboard (it has shared operator and viewer tokens)
+
+Built since v2 was merged: the safety agent (spec 16), the API over the database (18) and the
+dashboard with simulation controls (15), with token sign-in for hosting (part of 20).
 
 ## Limits to keep in mind
 
@@ -37,6 +39,7 @@ compare mechanisms with each other, not with real sites.
 1. What is out of scope?
 2. What are the deadline and milestones?
 3. Which measures and targets decide that BioHive beats the baselines?
-4. Who owns the dashboard and API, and what stack do they use?
-5. Where should the project plan and specification live? Only add them to this public repository if
+4. Who owns the dashboard and API? The stack is built: FastAPI and React (`dashboard/README.md`).
+5. Where will the dashboard be hosted, and who holds the operator token?
+6. Where should the project plan and specification live? Only add them to this public repository if
    the team agrees.
