@@ -387,6 +387,30 @@ async def task_detail(task_id: str) -> dict:
     return _clean({"task": t, "history": history, "decisions": _decisions("subject = ?", (task_id,), 20)})
 
 
+@app.get("/api/stock")
+async def stock(sku: Optional[str] = Query(None, max_length=40), zone: Optional[str] = Query(None, max_length=8),
+                racks_only: bool = False, include_empty: bool = False) -> list[dict]:
+    """Stock as the database records it, per location and SKU: rack slots, workers' totes and staging.
+    `available` is on hand minus the units bound to a task at that location; soft reservations made when
+    an order is accepted are per SKU and not subtracted here (see v_atp for what can still be promised).
+    Empty rows (a tote after its pick moved on) are left out unless include_empty is set. A shortage
+    injected with SHORT_STOCK shows only once a picker finds it: the record is what the Ledger believes."""
+    where, args = ["1 = 1" if include_empty else "i.on_hand > 0"], []
+    if sku:
+        where.append("i.sku = ?")
+        args.append(sku)
+    if zone:
+        where.append("l.zone_id = ?")
+        args.append(zone)
+    if racks_only:
+        where.append("l.type = 'RACK'")
+    return _clean(runner.sim.db.all(
+        "SELECT i.location_id, l.type, l.zone_id AS zone, CASE WHEN l.type = 'RACK' THEN l.parent_id END AS aisle, "
+        "i.sku, i.on_hand, i.reserved, i.on_hand - i.reserved AS available, i.updated_sim "
+        "FROM inventory i JOIN locations l ON l.location_id = i.location_id "
+        f"WHERE {' AND '.join(where)} ORDER BY l.zone_id, i.location_id, i.sku", tuple(args)))
+
+
 @app.get("/api/decisions")
 async def decisions(limit: int = 100, agent: Optional[str] = None) -> list[dict]:
     where, args = ("agent = ?", (agent,)) if agent else ("1 = 1", ())

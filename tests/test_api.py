@@ -132,3 +132,22 @@ def test_partition_shows_in_the_snapshot_and_slots_in_the_layout(client):
     assert client.get("/api/state").json()["system"]["partitions"] == []
     slots = client.get("/api/layout").json()["slots"]
     assert slots and all(s["location_id"].startswith(s["aisle"]) for s in slots)
+
+
+def test_stock_per_location_matches_the_per_sku_totals_and_follows_a_pick(client):
+    rows = client.get("/api/stock").json()
+    assert rows and {"location_id", "type", "zone", "aisle", "sku", "on_hand", "reserved", "available"} <= set(rows[0])
+    products = {p["sku"]: p["available"] for p in client.get("/api/layout").json()["products"]}
+    for sku, total in products.items():                  # the per-SKU figure is the sum over storage locations
+        assert sum(r["available"] for r in rows if r["sku"] == sku and r["type"] not in ("TOTE", "STAGING")) == total
+
+    racks = client.get("/api/stock", params={"zone": "A", "racks_only": True}).json()
+    assert racks and all(r["zone"] == "A" and r["type"] == "RACK" and r["aisle"] for r in racks)
+    assert all(r["sku"] == "SKU-101" for r in client.get("/api/stock", params={"sku": "SKU-101"}).json())
+    assert client.get("/api/stock", params={"sku": "x" * 41}).status_code == 422
+    assert all(r["on_hand"] > 0 for r in rows)                  # empty rows only on request
+
+    client.post("/api/orders", json={"lines": [{"sku": "SKU-101", "quantity": 2}], "priority": "HIGH"})
+    run(client, 90)
+    moved = [r for r in client.get("/api/stock", params={"sku": "SKU-101"}).json() if r["type"] in ("TOTE", "STAGING")]
+    assert sum(r["on_hand"] for r in moved) == 2            # picked: off the rack, into a tote, then staging

@@ -26,7 +26,7 @@ It contains:
 
 ```bash
 pip install -r requirements.txt
-python -m pytest -q                         # 184 pass; 48 Postgres and MQTT tests skip without their servers
+python -m pytest -q                         # 185 pass; 48 Postgres and MQTT tests skip without their servers
 python run_demo.py                          # ORD-1024 through zones A, C and D
 python run_demo.py --scenario workload-spike --decisions     # contract net, with every decision explained
 python run_demo.py --list                   # all 19 scenarios
@@ -50,7 +50,7 @@ With PostgreSQL and Mosquitto running (`docker compose up -d`):
 
 ```bash
 BIOHIVE_PG_URL=postgresql://biohive:biohive@localhost:5432/biohive \
-BIOHIVE_MQTT=localhost:1883 python -m pytest -q          # all 232 tests, the ledger tests on both databases
+BIOHIVE_MQTT=localhost:1883 python -m pytest -q          # all 233 tests, the ledger tests on both databases
 ```
 
 ## Dashboard
@@ -160,7 +160,7 @@ The saved tables and a written summary are in [results/README.md](results/README
 | `test_safety.py` | One retained topic per stop target; the ledger refuses covered reservations, holds and resumes leased work, and keeps a hold while another stop still covers it, accepts a pre-stop reservation straight into ON_HOLD; a stopped zone's worker halts where it stands while other zones finish, with no lease expiry; stops and clears missed during a crash or a lost message are recovered. |
 | `test_zone_recovery.py` | A zone crash during an open advertisement, a held worker, custody and an in-flight CONFIRM. |
 | `test_learning.py` | Estimators, persistence and warm start, travel learning, the seasonal queue forecast, the bandit, the audit registry. |
-| `test_api.py` | The dashboard API: orders picked to ready, safety stop and clear, a stop lost on the bus reported as 503, a stop sent while the ledger is down reported as pending, command parameters checked before anything is published (including a partition of a zone with itself), the network partition shown in the snapshot, cross-origin actions refused, the live stream and reset. |
+| `test_api.py` | The dashboard API: orders picked to ready, safety stop and clear, a stop lost on the bus reported as 503, a stop sent while the ledger is down reported as pending, command parameters checked before anything is published (including a partition of a zone with itself), the network partition shown in the snapshot, stock per location agreeing with the per-SKU totals and following a pick, cross-origin actions refused, the live stream and reset. |
 | `test_auth.py` | Hosting: tokens checked at start, nothing but sign-in reachable without a session, operator and viewer roles (a viewer's actions refused), bearer tokens, forged, expired and stale sessions refused, the guessing limit (sign-in and bearer tokens), malformed credentials refused without a crash, local mode answering only this machine and refusing DNS rebinding, a trusted proxy without a token refused at start, health failing on a simulation error, security headers. |
 | `dashboard/e2e/` | 25 browser tests (Playwright) against the real API, run hosted with tokens: sign-in (a wrong token, reload, sign-out), a viewer with no controls whose actions are refused, and every operator action: orders (accepted, rejected, cancelled, random, arrivals), pause, step, speed and reset, all three baselines, every fault control (a hidden-stock fault checks only that it is applied), every safety-stop scope including a lost and a pending stop, task detail, events, decisions, KPIs, the 3D view, theme, an unreachable API and a narrow screen. Each test also fails on any page error or ledger invariant violation. Run with `cd dashboard && BIOHIVE_PYTHON=python npm run test:e2e`. |
 

@@ -27,7 +27,7 @@ Built in PR #10 and PR #12: FastAPI in `biohive_api/`, React in `dashboard/`. Se
 
 - [ ] Decide the owner (all). The stack is chosen: FastAPI, React, shadcn/ui, TanStack
 - [x] Read API over the database: orders, tasks, workers, zones, aisles, active stops, decisions, KPIs (M3)
-- [ ] Stock per rack location in the API; it reports available stock per SKU only (M3)
+- [x] Stock per location in the API: `GET /api/stock`, filtered by `sku`, `zone` or `racks_only` (M3)
 - [x] Live view: the API forwards the bus over a WebSocket and the dashboard reads state from the database,
   since task messages expire after 30 s (M4)
 - [ ] The same live view from MQTT once agents run as separate processes (mode B) (M4)
