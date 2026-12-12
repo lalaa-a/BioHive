@@ -433,3 +433,65 @@ def test_a_database_from_before_key_binding_gains_the_columns():
     db.load_schema()                                                # running it again changes nothing
     row = db.one("SELECT * FROM ledger_commands WHERE idempotency_key = 'old'")
     assert row["task_id"] is None and row["command"] == "confirm_line"
+
+
+# ---------------------------------------------------------------- movement slots (08, invariant 5)
+def test_a_slot_takes_its_capacity_then_records_a_wait(L):
+    hold = L.cfg["slot_hold_s"]
+    assert L.slot_capacities()["A-04"] == L.cfg["narrow_slot_movers"] == 2
+    assert L.reserve_slot("A-04", "W1", 0.0) == hold
+    assert L.reserve_slot("A-04", "W2", 0.0) == hold
+    assert L.reserve_slot("A-04", "W3", 1.0) is None                        # full
+    assert L.db.one("SELECT node, since_sim FROM movement_waits WHERE worker_id = 'W3'") == {"node": "A-04", "since_sim": 1.0}
+    assert L.reserve_slot("A-04", "W3", 2.0) is None
+    assert L.db.scalar("SELECT since_sim FROM movement_waits WHERE worker_id = 'W3'") == 1.0   # same wait
+    assert L.reserve_slot("A-04", "W1", 3.0) == 3.0 + hold                  # a holder renews, never waits
+    assert L.release_slots("W1", 4.0) == 1
+    assert L.reserve_slot("A-04", "W3", 4.0) == 4.0 + hold
+    assert L.db.scalar("SELECT COUNT(*) FROM movement_waits") == 0
+    assert L.reserve_slot("A-HUB", "W4", 4.0) == 4.0 + hold                 # not a slot: nothing written
+    assert L.db.scalar("SELECT COUNT(*) FROM movement_reservations WHERE node = 'A-HUB'") == 0
+
+
+def test_an_unrenewed_slot_lapses_and_force_records_a_mover_already_inside(L):
+    hold = L.cfg["slot_hold_s"]
+    L.reserve_slot("A-04", "W1", 0.0)
+    L.reserve_slot("A-04", "W2", 0.0)
+    assert L.reserve_slot("A-04", "W3", 0.0, force=True) == hold             # stood there through an outage
+    assert L.expire_slots(hold + 1) == 3
+    assert L.db.scalar("SELECT COUNT(*) FROM movement_reservations WHERE released_sim IS NULL") == 0
+    assert L.reserve_slot("A-04", "W4", hold + 1) is not None
+
+
+def test_release_keeps_the_slots_named(L):
+    for n in ("A-02", "A-03", "A-04"):
+        L.reserve_slot(n, "W1", 0.0)
+    assert L.release_slots("W1", 1.0, keep=["A-03", "A-04"]) == 1
+    assert {r["node"] for r in L.db.all("SELECT node FROM movement_reservations WHERE released_sim IS NULL")} == {"A-03", "A-04"}
+
+
+def test_a_cycle_of_waits_is_found_from_every_mover_in_it(L):
+    for w in ("W1", "W2"):
+        L.reserve_slot("A-04", w, 0.0)
+    for w in ("W3", "W4"):
+        L.reserve_slot("B-04", w, 0.0)
+    assert L.reserve_slot("B-04", "W1", 1.0) is None                        # W1 (in A-04) waits for B-04
+    assert L.wait_cycle("W1", 1.0) == []                                     # nobody in B-04 waits: no cycle
+    assert L.reserve_slot("A-04", "W3", 1.0) is None                        # W3 (in B-04) waits for A-04
+    assert L.wait_cycle("W1", 1.0) == ["W1", "W3"]
+    assert L.wait_cycle("W3", 1.0) == ["W3", "W1"]
+    assert L.wait_cycle("W2", 1.0) == []                                     # W2 holds, but does not wait
+    L.release_slots("W1", 2.0)                                               # W1 steps aside
+    assert L.wait_cycle("W3", 2.0) == []
+    assert L.reserve_slot("A-04", "W3", 2.0) is not None
+
+
+def test_a_lapsed_reservation_is_closed_before_a_new_one_and_a_wait_can_be_cleared(L):
+    hold = L.cfg["slot_hold_s"]
+    L.reserve_slot("A-04", "W1", 0.0)
+    assert L.reserve_slot("A-04", "W1", hold + 5, force=True) == 2 * hold + 5   # expire_slots never ran
+    assert L.db.scalar("SELECT COUNT(*) FROM movement_reservations WHERE released_sim IS NULL") == 1
+    L.reserve_slot("A-04", "W2", hold + 5)
+    assert L.reserve_slot("A-04", "W3", hold + 5) is None
+    L.clear_wait("W3")
+    assert L.wait_cycle("W3", hold + 5) == [] and L.db.scalar("SELECT COUNT(*) FROM movement_waits") == 0

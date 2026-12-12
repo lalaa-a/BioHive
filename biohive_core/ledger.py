@@ -814,6 +814,101 @@ class Ledger:
         The task goes back to AVAILABLE without counting a reassignment."""
         return self.release(task_id, caller_zone, now, "PREEMPTED", reassign=False)
 
+    # ================================================================ movement slots (08, invariant 5)
+    def slot_capacities(self) -> dict[str, int]:
+        """The places that take a limited number of movers, and how many (static once seeded)."""
+        return {r["node"]: int(r["capacity"]) for r in self.db.all("SELECT node, capacity FROM movement_slots")}
+
+    def reserve_slot(self, node: str, worker_id: str, now: float, force: bool = False) -> Optional[float]:
+        """Reserve `node` for the mover from now for slot_hold_s, or renew a reservation it already holds.
+        Returns the new expiry, or None while the slot is full: the wait is then recorded, so that a cycle
+        of waits can be found (wait_cycle). `force` records a mover that already stands there, after an
+        outage or a restart, even over capacity. A place that is not a slot needs no reservation."""
+        self._check_up()
+        hold = self.cfg["slot_hold_s"]
+        with self.db.tx():
+            cap = self.db.scalar("SELECT capacity FROM movement_slots WHERE node = ?", (node,))
+            if cap is None:
+                return now + hold
+            # Taking the slot row first serialises concurrent reservers of this slot on PostgreSQL too.
+            self.db.execute("UPDATE movement_slots SET version = version + 1 WHERE node = ?", (node,))
+            # A reservation that ran out is over, even if expire_slots has not run yet (it does not while the
+            # ledger is down): close it now, so a new one never sits beside it.
+            self.db.execute("UPDATE movement_reservations SET released_sim = expires_sim WHERE node = ? "
+                            "AND released_sim IS NULL AND expires_sim < ?", (node, now))
+            mine = self.db.one("SELECT reservation_id FROM movement_reservations WHERE node = ? AND worker_id = ? "
+                               "AND released_sim IS NULL AND expires_sim >= ?", (node, worker_id, now))
+            if mine is not None:
+                self.db.execute("UPDATE movement_reservations SET expires_sim = ? WHERE reservation_id = ?",
+                                (now + hold, mine["reservation_id"]))
+            else:
+                taken = self.db.scalar("SELECT COUNT(*) FROM movement_reservations WHERE node = ? AND worker_id <> ? "
+                                       "AND released_sim IS NULL AND expires_sim >= ?", (node, worker_id, now)) or 0
+                if taken >= cap and not force:
+                    self.db.execute(
+                        "INSERT INTO movement_waits (worker_id, node, since_sim, seen_sim) VALUES (?, ?, ?, ?) "
+                        "ON CONFLICT (worker_id) DO UPDATE SET seen_sim = excluded.seen_sim, "
+                        "since_sim = CASE WHEN movement_waits.node = excluded.node THEN movement_waits.since_sim "
+                        "ELSE excluded.since_sim END, node = excluded.node", (worker_id, node, now, now))
+                    return None
+                rid = self._next("SLOT", "movement_reservations", "reservation_id", 7)
+                self.db.execute("INSERT INTO movement_reservations (reservation_id, node, worker_id, from_sim, expires_sim) "
+                                "VALUES (?, ?, ?, ?, ?)", (rid, node, worker_id, now, now + hold))
+            self.db.execute("DELETE FROM movement_waits WHERE worker_id = ?", (worker_id,))
+        return now + hold
+
+    def release_slots(self, worker_id: str, now: float, keep: Iterable[str] = ()) -> int:
+        """Release every slot the mover holds except those in `keep` (where it stands, and a slot it is
+        about to enter), and forget its wait."""
+        self._check_up()
+        keep = sorted(set(keep)) or [""]
+        with self.db.tx():
+            n = self.db.rowcount("UPDATE movement_reservations SET released_sim = ? WHERE worker_id = ? AND "
+                                 f"released_sim IS NULL AND node NOT IN ({', '.join('?' * len(keep))})",
+                                 (now, worker_id, *keep))
+            self.db.execute("DELETE FROM movement_waits WHERE worker_id = ?", (worker_id,))
+        return n
+
+    def clear_wait(self, worker_id: str) -> None:
+        """The mover no longer waits (it re-routed, or its task ended): it is not part of a cycle any more."""
+        self._check_up()
+        with self.db.tx():
+            self.db.execute("DELETE FROM movement_waits WHERE worker_id = ?", (worker_id,))
+
+    def expire_slots(self, now: float) -> int:
+        """Run every tick (core services): a reservation nobody renewed lapses; stale waits are dropped."""
+        if not self.available:
+            return 0
+        with self.db.tx():
+            n = self.db.rowcount("UPDATE movement_reservations SET released_sim = expires_sim "
+                                 "WHERE released_sim IS NULL AND expires_sim < ?", (now,))
+            self.db.execute("DELETE FROM movement_waits WHERE seen_sim < ?", (now - self.cfg["slot_hold_s"],))
+        return n
+
+    def wait_cycle(self, worker_id: str, now: float) -> list[str]:
+        """The movers in a cycle of waits through `worker_id`, or []: each waits for a full slot that the
+        next one holds, so none of them can move until one steps aside (a deadlock)."""
+        self._check_up()
+        waits = {r["worker_id"]: r["node"] for r in self.db.all(
+            "SELECT worker_id, node FROM movement_waits WHERE seen_sim >= ?", (now - self.cfg["slot_hold_s"],))}
+        if worker_id not in waits:
+            return []
+        holders: dict[str, list[str]] = {}
+        for r in self.db.all("SELECT node, worker_id FROM movement_reservations WHERE released_sim IS NULL "
+                             "AND expires_sim >= ? ORDER BY worker_id", (now,)):
+            holders.setdefault(r["node"], []).append(r["worker_id"])
+
+        def search(w: str, path: list[str]) -> list[str]:
+            for h in holders.get(waits.get(w, ""), []):
+                if h == worker_id:
+                    return path
+                if h not in path and h in waits:
+                    found = search(h, path + [h])
+                    if found:
+                        return found
+            return []
+        return search(worker_id, [worker_id])
+
     # ================================================================ pre-emptive loans (10.1, 12.9)
     def start_loan(self, worker_id: str, from_zone: str, to_zone: str, now: float, preemptive: bool = True) -> str:
         """Lend an IDLE worker to a neighbour before its forecast spike (no task yet)."""

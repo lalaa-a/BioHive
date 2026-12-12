@@ -41,7 +41,11 @@ Built in PR #10 and PR #12: FastAPI in `biohive_api/`, React in `dashboard/`. Se
 
 ## Not built yet (README, "Not implemented yet")
 
-- [ ] Space-time movement reservations and deadlock detection; invariant 5 (M2)
+- [x] Movement slot reservations and deadlock detection; invariant 5 (M2). Open: space-time windows along a
+  whole path, a zone that reads MOVEMENT_INTENT instead of the simulated world, and a FIFO queue at a full slot (M2)
+- [ ] Cut the cost of narrow-aisle waits (predictable-wave +6.8 s, `results/README.md` finding 6): batch picks
+  in one narrow aisle onto one mover, serve waiting movers in order (M1, M2)
+- [ ] Re-tune `tuned-v1` with movement reservations on; it now makes the spike 9 % slower (M1)
 - [ ] Agents as separate processes on a real-time clock with PostgreSQL (mode B) (all)
 - [ ] Multi-line tasks (M1, M3)
 - [ ] Broker security: passwords and ACLs (M4)

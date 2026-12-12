@@ -145,6 +145,7 @@ class CoreServices(Agent):
         now = self.clock.now()
         self.ledger.expire_holds(now)
         self.ledger.expire_leases(now)
+        self.ledger.expire_slots(now)
         self._check_offline()
         if int(now) % 5 == 0:          # catch orders whose last completion message was lost
             for r in self.db.all("SELECT order_id FROM orders WHERE status IN ('PICKING','PARTIALLY_PICKED')"):

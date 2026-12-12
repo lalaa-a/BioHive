@@ -5,18 +5,24 @@
      one open bid hold and one active loan
   3  0 <= reserved <= on_hand on every inventory row
   4  a task in a final state never changes  (checked from task_history)
+  5  no slot holds more movers than it takes (movement reservations, 08)
   6  no expired signal is acted on          (checked by every agent's inbox; counted, not here)
   7  every READY_FOR_DISPATCH order has every line picked
   8  stock is conserved: sum(on_hand) changes only through RECEIVE / ADJUST / DISPATCH
   +  leased states carry a lease; a worker's active_task_id matches the task's assigned_worker
-Invariant 5 (no two movers in one reserved slot) needs space-time reservations, which the toy
-movement model does not implement (see README "not implemented yet").
+Invariant 5 (no more movers in a slot than it takes) is checked on the slot reservations (08): every
+mover reserves an aisle before entering it. With movement_reservations off it holds trivially.
 """
 from __future__ import annotations
 
 from biohive_core.db import Db
 
 CHECKS = {
+    "5_slot_within_capacity":
+        "SELECT r.node FROM movement_reservations r JOIN movement_slots s ON s.node = r.node "
+        "WHERE r.released_sim IS NULL GROUP BY r.node, s.capacity HAVING COUNT(*) > s.capacity",
+    "5_one_live_slot_reservation_per_mover_and_slot":
+        "SELECT worker_id FROM movement_reservations WHERE released_sim IS NULL GROUP BY worker_id, node HAVING COUNT(*) > 1",
     "1_one_live_reservation_per_task":
         "SELECT task_id FROM task_assignments WHERE released_sim IS NULL GROUP BY task_id HAVING COUNT(*) > 1",
     "1_assigned_worker_matches_reservation":

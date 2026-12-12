@@ -420,7 +420,7 @@
     "qos": 0,
     "retain": false,
     "ttl_s": 5,
-    "fixture": "hand-written"
+    "fixture": "harvested"
   },
   "MOVEMENT_ALERT": {
     "payload_model": "MovementAlert",

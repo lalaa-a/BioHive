@@ -12,15 +12,16 @@ depend on a single central controller, and show by evaluation where that beats c
 - Ledger over SQLite and PostgreSQL 16, one `schema.sql` for both
 - Reference agents: runtime, zone agents with contract net and signals, resource agents, core
   services, coordinator, central baselines
-- Simulator: 18 seeded scenarios with fault injection, an invariant monitor, KPIs
+- Simulator: 19 seeded scenarios with fault injection, an invariant monitor, KPIs
 - Evaluation (`run_eval.py`, results in `results/`) and offline tuning (`tune.py`)
 - MQTT 5 bus tested against Mosquitto; Docker Compose for PostgreSQL and Mosquitto
-- 183 tests (40 of them need PostgreSQL or the broker)
+- Movement slot reservations in the database, with deadlock detection (invariant 5)
+- 248 tests (53 of them need PostgreSQL or the broker)
 
 ## Planned, not built
 
 - Hazard detection that raises a safety stop by itself (the safety agent and operator stops are built)
-- Space-time movement reservations and deadlock detection
+- Space-time path planning (reserving time windows along a whole path)
 - Agents as separate processes on a real-time clock (mode B)
 - Multi-line tasks
 - Broker security: passwords and the ACLs in `deploy/acl.conf` (spec component 20)

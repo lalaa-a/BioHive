@@ -598,6 +598,34 @@
     "high": null,
     "note": ""
   },
+  "movement_reservations": {
+    "default": true,
+    "tunable": false,
+    "low": null,
+    "high": null,
+    "note": "movers reserve an aisle slot before entering; off only for ablations"
+  },
+  "slot_hold_s": {
+    "default": 15.0,
+    "tunable": false,
+    "low": null,
+    "high": null,
+    "note": "a slot reservation lapses this long after its last renewal"
+  },
+  "slot_wait_max_s": {
+    "default": 20.0,
+    "tunable": false,
+    "low": null,
+    "high": null,
+    "note": "after waiting this long for a full slot, a mover looks for another route"
+  },
+  "narrow_slot_movers": {
+    "default": 2,
+    "tunable": false,
+    "low": null,
+    "high": null,
+    "note": "movers a narrow aisle takes at once: one in the aisle, one at its passing node (seeded)"
+  },
   "batch_max_deadline_spread_s": {
     "default": 120.0,
     "tunable": true,

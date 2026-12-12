@@ -131,4 +131,7 @@ def _member1(sim, db, completed: int) -> dict:
         "margin_changes": len(reg.changes("advertise_margin_s")) if reg is not None else 0,
         "theta_changes": len(reg.changes("theta:")) if reg is not None else 0,
         "yields": sum(r.stats["yields"] for r in sim.resources.values()),
+        "slot_waits": sum(r.stats["slot_waits"] for r in sim.resources.values()),
+        "slot_wait_s": round(sum(r.stats["slot_wait_s"] for r in sim.resources.values()), 2),
+        "deadlocks_resolved": sum(r.stats["deadlocks_resolved"] for r in sim.resources.values()),
     }

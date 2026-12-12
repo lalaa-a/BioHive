@@ -368,6 +368,35 @@ CREATE TABLE IF NOT EXISTS movements (
     sim_time  DOUBLE PRECISION NOT NULL
 );
 
+-- ------------------------------------------------------- movement slots (08, invariant 5)
+-- A slot is a place with room for a limited number of movers (an aisle; a narrow aisle takes narrow_slot_movers).
+-- A mover reserves the next slot before it starts towards it and holds it until it leaves; a reservation
+-- covers [from_sim, expires_sim] and lapses unless renewed, so a mover that stops answering frees it.
+CREATE TABLE IF NOT EXISTS movement_slots (
+    node     TEXT PRIMARY KEY REFERENCES locations(location_id),
+    capacity INTEGER NOT NULL CHECK (capacity >= 1),
+    version  INTEGER NOT NULL DEFAULT 1        -- bumped by each reservation: serialises reservers of a slot
+);
+
+CREATE TABLE IF NOT EXISTS movement_reservations (
+    reservation_id TEXT PRIMARY KEY,
+    node           TEXT NOT NULL REFERENCES movement_slots(node),
+    worker_id      TEXT NOT NULL REFERENCES workers(worker_id),
+    from_sim       DOUBLE PRECISION NOT NULL,
+    expires_sim    DOUBLE PRECISION NOT NULL,
+    released_sim   DOUBLE PRECISION
+);
+CREATE INDEX IF NOT EXISTS ix_movement_reservations_live ON movement_reservations(node, released_sim);
+CREATE INDEX IF NOT EXISTS ix_movement_reservations_worker ON movement_reservations(worker_id, released_sim);
+
+-- Who is waiting for which full slot, for deadlock detection (a cycle of waits).
+CREATE TABLE IF NOT EXISTS movement_waits (
+    worker_id TEXT PRIMARY KEY REFERENCES workers(worker_id),
+    node      TEXT NOT NULL REFERENCES movement_slots(node),
+    since_sim DOUBLE PRECISION NOT NULL,
+    seen_sim  DOUBLE PRECISION NOT NULL           -- last time the mover asked again; stale waits are ignored
+);
+
 CREATE TABLE IF NOT EXISTS incidents (
     incident_id  TEXT PRIMARY KEY,
     kind         TEXT NOT NULL,

@@ -255,17 +255,28 @@ def test_a7_exclusions_are_used_and_dropped_when_their_task_ends():
     assert all(not za.exclude for za in sim.zones.values())          # bounded: nothing kept for finished tasks
 
 
-def test_l2_eta_error_falls_after_ten_minutes_of_learning():
+def _eta_errors(**overrides):
     early, late = [], []
     for seed in (1, 2):
-        sim = SCENARIOS["random-load"](seed=seed, orders=150)       # about 15 sim-minutes
+        sim = SCENARIOS["random-load"](seed=seed, orders=150, config=Config(overrides))   # about 15 sim-minutes
         clean(sim)
         for r in sim.db.all("SELECT payload, actual_finish_sim, sim_time FROM decision_records WHERE actual_finish_sim "
                             "IS NOT NULL AND type IN ('ASSIGN','AWARD','PREEMPT')"):
             p = json.loads(r["payload"]).get("predicted_finish_sim")
             if p is not None:
                 (early if r["sim_time"] < 600 else late).append(abs(p - r["actual_finish_sim"]))
+    return early, late
+
+
+def test_l2_eta_error_falls_after_ten_minutes_of_learning():
+    # isolate learning: waits for a narrow aisle that fills after assignment are noise no estimator can learn
+    early, late = _eta_errors(movement_reservations=False)
     assert len(late) > 50 and sum(late) / len(late) < sum(early) / len(early)
+
+
+def test_eta_error_stays_small_with_movement_reservations():
+    early, late = _eta_errors()
+    assert len(late) > 50 and sum(late) / len(late) < 1.25 * sum(early) / len(early)
 
 
 def test_a2_batching_cuts_travel_per_unit_by_15_percent_on_multiline_orders():

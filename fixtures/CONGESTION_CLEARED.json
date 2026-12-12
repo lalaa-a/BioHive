@@ -6,9 +6,9 @@
     "causation_id": null,
     "event": "CONGESTION_CLEARED",
     "sender": "zone-agent-C",
-    "sim_time": 147.0,
-    "expires_at_sim": 177.0,
-    "timestamp": "2026-01-01T00:02:27Z",
+    "sim_time": 138.0,
+    "expires_at_sim": 168.0,
+    "timestamp": "2026-01-01T00:02:18Z",
     "schema_version": 2,
     "payload": {
       "signal_id": "SIG-C-00002",
@@ -18,12 +18,12 @@
       "aisle": "C-04",
       "resource_id": null,
       "sku": null,
-      "field": 0.5894,
-      "value": 0.3,
+      "field": 0.5933,
+      "value": 0.2,
       "sources": 1,
       "activation_threshold": 0.85,
       "recovery_threshold": 0.6,
-      "activated_sim": 147.0,
+      "activated_sim": 138.0,
       "ttl_s": 60.0,
       "clears_signal_id": "SIG-C-00001"
     }

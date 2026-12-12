@@ -108,6 +108,6 @@ are in `deploy/acl.conf`.
 
 ## Not built
 
-Space-time movement reservations and deadlock detection; agents as separate processes (mode B);
+Space-time path planning (movers reserve one aisle at a time); agents as separate processes (mode B);
 hazard detection that raises a safety stop by itself; multi-line tasks; broker security; per-person
 accounts for the dashboard. See `README.md`, section "Not implemented yet", and `docs/tasks.md`.

@@ -1,6 +1,6 @@
 # tune.py --report tuned-v1: objective (lower is better), seeds 100..109
 scenario                     default          tuned-v1    change   MWU p
-workload-spike                61.033            58.608     -4.0%   0.002
-random-load                   46.666            46.749      0.2%   0.880
-congestion                    63.900            63.900      0.0%   1.000
-all                           57.200            56.419     -1.4%   0.442
+workload-spike                61.033            66.272      8.6%   0.000
+random-load                   47.199            46.732     -1.0%   0.970
+congestion                   101.925           101.925      0.0%   1.000
+all                           70.052            71.643      2.3%   0.506

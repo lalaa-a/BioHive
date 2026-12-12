@@ -31,7 +31,7 @@ from biohive_sim.scenarios import SCENARIOS
 METRICS = ["order_time_mean_s", "order_time_p95_s", "on_time_rate", "allocation_latency_mean_s", "messages_per_task",
            "autonomy_share", "zone_load_cv", "utilization_mean", "invariant_violations"]
 M1_METRICS = ["travel_m_per_unit", "ads_per_task", "congestion_activations", "forecast_mae_60", "eta_mae_s",
-              "wait_C_mean_s", "urgent_order_time_s"]
+              "wait_C_mean_s", "urgent_order_time_s", "slot_wait_s"]
 
 # M1 guide section 11: one mechanism off at a time. (variant, controller, overrides)
 ABLATIONS: dict[str, tuple[str, dict]] = {
@@ -46,6 +46,7 @@ ABLATIONS: dict[str, tuple[str, dict]] = {
     "no_preemptive_loans": ("BIOHIVE", {"preemptive_loans": False}),
     "no_preemption": ("BIOHIVE", {"preemption": False}),
     "no_online_learning": ("BIOHIVE", {"bandit_enabled": False}),
+    "no_movement_reservations": ("BIOHIVE", {"movement_reservations": False}),
 }
 
 

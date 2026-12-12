@@ -102,6 +102,9 @@ def seed_db(db: Db, with_sample_order: bool = False, config: Config | None = Non
                 narrow = 1 if n == 4 else 0           # the last aisle in each zone is narrow
                 db.execute(loc, (aisle, z, "AISLE", hub, aisle, ax, ay, AISLE_CAPACITY, 0, f"{aisle}-P"))
                 db.execute(loc, (f"{aisle}-P", z, "PASSING", aisle, aisle, ax, ay, 0, 0, None))
+                # movement slot (08): movers pass in a narrow aisle only at its passing node
+                db.execute("INSERT INTO movement_slots (node, capacity) VALUES (?, ?)",
+                           (aisle, cfg["narrow_slot_movers"] if narrow else AISLE_CAPACITY))
                 dist = float(8 + 4 * n)
                 loops = cfg["layout"] == "loops"
                 # loops layout: aisle 2 is entered from the hub only, aisle 3 is left towards the hub only

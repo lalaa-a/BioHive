@@ -38,7 +38,7 @@ from biohive_contracts.enums import SafetyScope
 from biohive_sim.sim import Simulation
 
 # High-rate telemetry the snapshot already covers; not forwarded to keep the feed readable.
-QUIET = {Event.WORKER_LOCATION, Event.AGENT_HEARTBEAT, Event.RESOURCE_HEARTBEAT}
+QUIET = {Event.WORKER_LOCATION, Event.AGENT_HEARTBEAT, Event.RESOURCE_HEARTBEAT, Event.MOVEMENT_INTENT}
 # SIM_COMMAND values Simulation.command() implements (the contract lists more for later).
 COMMANDS = {"MAKE_UNAVAILABLE", "RESTORE", "DISCONNECT_COORDINATOR", "DISCONNECT_ZONE", "RECONNECT",
             "FORCE_CONGESTION", "CLEAR_CONGESTION", "BLOCK_AISLE", "UNBLOCK_AISLE", "PARTITION", "HEAL",

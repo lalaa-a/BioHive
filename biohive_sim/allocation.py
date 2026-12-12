@@ -87,6 +87,8 @@ def components(w: WorkerStatusMsg, task: dict, world: World, est: EstimatorStore
     if math.isinf(t_travel):
         return None
     t_handle = est.predict(f"handle:{w.worker_id}:{task['task_type']}", task["est_duration_s"])
+    if cfg["movement_reservations"]:
+        t_cong += world.slot_wait_s(task["graph_node"], w.worker_id, t_handle)
     batt_pen = 0.0
     if w.resource_type == ResourceType.AMR and w.battery is not None:
         after = w.battery - (t_travel * sp) * cfg["battery_drain_per_m"]

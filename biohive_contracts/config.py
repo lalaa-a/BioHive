@@ -118,6 +118,11 @@ PARAMS: dict[str, Param] = {
     "amr_speed_mps": Param(1.5),
     "yield_occupancy": Param(0.9, note="a mover waits before entering an aisle this full (08 hook for S1)"),
     "yield_wait_s": Param(2.0),
+    # ---- movement slots (08, invariant 5)
+    "movement_reservations": Param(True, note="movers reserve an aisle slot before entering; off only for ablations"),
+    "slot_hold_s": Param(15.0, note="a slot reservation lapses this long after its last renewal"),
+    "slot_wait_max_s": Param(20.0, note="after waiting this long for a full slot, a mover looks for another route"),
+    "narrow_slot_movers": Param(2, note="movers a narrow aisle takes at once: one in the aisle, one at its passing node (seeded)"),
     # ---- batching (07 F)
     "batch_max_deadline_spread_s": Param(120.0, True, 30.0, 600.0),
     "tote_capacity_units": Param(20),

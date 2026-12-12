@@ -26,6 +26,9 @@ class World:
             "SELECT location_id, capacity FROM locations WHERE type = 'AISLE'")}
         self.zone_of = {r["location_id"]: r["zone_id"] for r in db.all("SELECT location_id, zone_id FROM locations")}
         self.occupants: dict[str, set[str]] = defaultdict(set)   # aisle -> movers inside
+        self.slot_cap = {r["node"]: r["capacity"] for r in db.all("SELECT node, capacity FROM movement_slots")}
+        self.waiting: dict[str, set[str]] = defaultdict(set)     # slot -> movers waiting at its entrance (08)
+        self.heading: dict[str, str] = {}                        # mover -> the slot its route ends in (08)
         self.forced: dict[str, float] = {}                      # aisle -> forced occupancy share (scenario)
         self.blocked: set[str] = set()                          # blocked aisles (safety / scenario)
         self.shortage: dict[tuple[str, str], int] = {}          # (sku, location) -> units missing physically
@@ -35,6 +38,16 @@ class World:
     def occupancy(self, aisle: str) -> float:
         cap = self.capacity.get(aisle) or 1
         return max(self.forced.get(aisle, 0.0), len(self.occupants[aisle]) / cap)
+
+    def slot_wait_s(self, node: str, mover: str, handle_s: float) -> float:
+        """Expected wait for a movement slot (08): one handling time for each mover ahead beyond its
+        capacity. 0 when the slot has room."""
+        cap = self.slot_cap.get(node)
+        if not cap:
+            return 0.0
+        coming = {m for m, n in self.heading.items() if n == node}
+        ahead = len((self.occupants[node] | self.waiting[node] | coming) - {mover})
+        return max(0, ahead - cap + 1) * handle_s
 
     def aisles_of(self, zone: str) -> list[str]:
         return sorted(a for a in self.capacity if self.zone_of.get(a) == zone)
@@ -48,6 +61,9 @@ class World:
     def leave_all(self, mover: str) -> None:
         for s in self.occupants.values():
             s.discard(mover)
+        for s in self.waiting.values():
+            s.discard(mover)
+        self.heading.pop(mover, None)
 
     # ------------------------------------------------------------ routing (component 08, simplified)
     def route(self, a: str, b: str, congested: Iterable[str] = (), penalty: float = 0.0) -> tuple[list[str], float]:
@@ -70,6 +86,16 @@ class World:
             path, dist = [], math.inf
         self._route_cache[key] = (path, dist)
         return path, dist
+
+    def route_avoiding(self, a: str, b: str, avoid: str) -> list[str]:
+        """Shortest path that does not pass through `avoid` (nor blocked aisles), or [] if there is none."""
+        if avoid in (a, b):
+            return []
+        view = nx.restricted_view(self.g, [n for n in {avoid, *self.blocked} if n not in (a, b) and n in self.g], [])
+        try:
+            return nx.shortest_path(view, a, b, weight="weight")
+        except (nx.NetworkXNoPath, nx.NodeNotFound):
+            return []
 
     def distance(self, a: str, b: str) -> float:
         return self.route(a, b)[1]

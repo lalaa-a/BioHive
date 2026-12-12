@@ -30,12 +30,12 @@ import zlib
 from typing import Optional
 
 from biohive_contracts import (
-    Capability, Config, DecisionType, Event, FactType, ResourceType, SELF_SELECT_TYPES, Severity, TaskType,
+    Capability, Config, DecisionType, Event, FactType, Priority, ResourceType, SELF_SELECT_TYPES, Severity, TaskType,
     WorkerStatus, ZoneId, self_select_probability, stimulus, theta_after_idle, theta_after_work, topics,
 )
 from biohive_contracts.models import (
-    Award, Confirm, Decline, Fact, LeaseEvent, MovementAlert, OptionScore, ResourceHeartbeat, Signal, TaskCreated,
-    TaskProgress, WorkerLoan, WorkerLocation, WorkerStatusMsg,
+    Award, Confirm, Decline, Fact, LeaseEvent, MovementAlert, MovementIntent, OptionScore, ResourceHeartbeat,
+    RouteUpdate, Signal, TaskCreated, TaskProgress, WorkerLoan, WorkerLocation, WorkerStatusMsg,
 )
 from biohive_core.ledger import Conflict, Ledger, LedgerError, Rejected
 
@@ -81,6 +81,13 @@ class ResourceAgent(Agent):
         self.loan_zone: Optional[ZoneId] = None                            # pre-emptive loan target (L6)
         self.path: list[str] = []
         self.edge_progress = 0.0
+        # movement slots (08): the aisles this mover holds (node -> expiry), and the slot it waits for
+        self.slot_cap = ledger.slot_capacities() if cfg["movement_reservations"] else {}
+        self.slot_until: dict[str, float] = {}
+        self._slot_wait: Optional[tuple[str, float]] = None      # (node, waiting since)
+        self._slot_look = 0.0                                    # when a long wait next looks for another way
+        self._stuck_alerted = False                              # STOPPED sent for this wait
+        self._slots_dirty = bool(self.slot_cap)                  # reconcile with the ledger at the next step
         self.timer = 0.0
         self.pick_s = 0.0
         self.task_t0 = 0.0
@@ -279,6 +286,9 @@ class ResourceAgent(Agent):
     def crash(self) -> None:
         super().crash()
         self.world.leave_all(self.id)
+        self.slot_until, self._slot_wait = {}, None              # unrenewed, my slots lapse (slot_hold_s)
+                                                                 # (leave_all also cleared my wait)
+        self._slots_dirty = bool(self.slot_cap)
 
     def recover(self) -> None:
         super().recover()
@@ -295,6 +305,9 @@ class ResourceAgent(Agent):
             self.confirming.clear()
         self.task, self.reservation, self.owner_zone = None, None, None
         self.phase, self.path, self.status = IDLE, [], WorkerStatus.AVAILABLE
+        if self.slot_cap and self.alive:                 # give up any wait and any slot reserved ahead
+            self._end_wait(self.clock.now())
+            self._left_for(self.node)
         if not keep_zone:
             self.zone = self.base_zone()
 
@@ -371,6 +384,7 @@ class ResourceAgent(Agent):
                 self.stats["safety_halts"] += 1
                 self.publish_status()
             self._renew(dt)                                 # keep my lease; an ON_HOLD lease is paused anyway
+            self._hold_slots()                              # and the aisle I stand in
             self._resend_confirms()
             if self.phase == CONFIRMING:                    # confirming is a message, not a movement
                 self.timer -= dt
@@ -386,6 +400,7 @@ class ResourceAgent(Agent):
             self.busy_s += dt
         self._replay_facts()
         self._renew(dt)
+        self._hold_slots()
         self._resend_confirms()
         if self.phase == CONFIRMING:
             self.timer -= dt
@@ -465,6 +480,152 @@ class ResourceAgent(Agent):
         except LedgerError:
             pass                                           # ledger down: keep working (DEGRADED)
 
+    # ------------------------------------------------------------ movement slots (08)
+    def _slot_ok(self, nxt: str) -> bool:
+        """May I start towards `nxt`? A slot (an aisle) must be reserved first; while it is full I wait,
+        and a cycle of waits (a deadlock) or a long wait makes me look for another way."""
+        if nxt not in self.slot_cap:
+            return True
+        now = self.clock.now()
+        if self.slot_until.get(nxt, -1.0) >= now:
+            return True
+        try:
+            until = self.ledger.reserve_slot(nxt, self.id, now)
+        except LedgerError:                              # degraded: sense the aisle myself, reconcile later
+            self._slots_dirty = True
+            return len(self.world.occupants[nxt] - {self.id}) < self.slot_cap[nxt]
+        if until is not None:
+            self.slot_until[nxt] = until
+            self._end_wait(now, in_ledger=False)
+            self.send(Event.MOVEMENT_INTENT, MovementIntent(
+                worker_id=self.id, from_node=self.node, next_nodes=self.path[:3], speed_mps=self.speed,
+                priority=self.task.priority if self.task else Priority.NORMAL, sim_time=now))
+            return True
+        if self._slot_wait is None or self._slot_wait[0] != nxt:
+            self._end_wait(now)
+            self._slot_wait = (nxt, now)
+            self._slot_look = now + self.cfg["slot_wait_max_s"]
+            self.world.waiting[nxt].add(self.id)
+            self.stats["slot_waits"] += 1
+            self._alert(nxt, [self.id], "CONFLICT", Severity.INFO)
+        self._resolve_wait(nxt, now)
+        return False
+
+    def _resolve_wait(self, nxt: str, now: float) -> None:
+        try:
+            cycle = self.ledger.wait_cycle(self.id, now)
+        except LedgerError:
+            cycle = []
+        if cycle and self.id == max(cycle):              # every mover in the cycle names the same one to give way
+            target = self.path[-1]
+            aside = self._step_aside(avoid=nxt, target=target)
+            if aside is not None:
+                self.stats["deadlocks_resolved"] += 1
+                self._alert(nxt, sorted(cycle), "DEADLOCK", Severity.WARNING)
+                rest, _ = self.world.route(aside, target)
+                self._replan([aside] + rest[1:], "DEADLOCK")
+                self._alert(aside, sorted(cycle), "DEADLOCK", Severity.INFO, event=Event.DEADLOCK_RESOLVED)
+                return
+            if not self._stuck_alerted:                  # no room to give way: say so once, then try another route
+                self._stuck_alerted = True
+                self._alert(nxt, sorted(cycle), "STOPPED", Severity.WARNING)
+        if now >= self._slot_look:
+            other = self.world.route_avoiding(self.node, self.path[-1], nxt)
+            if other:
+                self._replan(other[1:], "CONFLICT")
+            else:
+                self._slot_look = now + self.cfg["slot_wait_max_s"]     # no other way: wait, look again later
+
+    def _end_wait(self, now: float, in_ledger: bool = True) -> None:
+        """Stop waiting; `in_ledger` also removes the recorded wait (a granted reservation already did)."""
+        if self._slot_wait is None:
+            return
+        self.stats["slot_wait_s"] += now - self._slot_wait[1]
+        self.world.waiting[self._slot_wait[0]].discard(self.id)
+        self._slot_wait, self._stuck_alerted = None, False
+        if in_ledger:
+            try:
+                self.ledger.clear_wait(self.id)
+            except LedgerError:
+                self._slots_dirty = True                 # the wait goes stale in the ledger by itself
+
+    def _step_aside(self, avoid: str, target: str) -> Optional[str]:
+        """A neighbour to make way into, from which `target` can still be reached: a place that needs no
+        slot first, else an aisle with room."""
+        options = sorted((n for n in self.world.g.successors(self.node) if n != avoid and n not in self.world.blocked
+                          and (n == target or len(self.world.route(n, target)[0]) > 1)),
+                         key=lambda n: (n in self.slot_cap, self.world.edge_len(self.node, n), n))
+        now = self.clock.now()
+        for n in options:
+            if n not in self.slot_cap:
+                return n
+            try:
+                until = self.ledger.reserve_slot(n, self.id, now)
+            except LedgerError:
+                return None
+            if until is not None:
+                self.slot_until[n] = until
+                return n
+        return None
+
+    def _replan(self, path: list[str], reason: str) -> None:
+        now = self.clock.now()
+        self._end_wait(now)
+        self.path, self.edge_progress = path, 0.0
+        self._left_for(self.node, keep_ahead=path[:1])
+        dist = sum(self.world.edge_len(u, v) for u, v in zip([self.node] + path, path))
+        self.send(Event.ROUTE_UPDATE, RouteUpdate(
+            worker_id=self.id, task_id=self.task.task_id if self.task else None, path=[self.node] + path,
+            distance_m=round(dist, 2), time_s=round(dist / self.speed, 2) if self.speed else 0.0, cost=round(dist, 2),
+            reason=reason))
+
+    def _left_for(self, here: str, keep_ahead: list[str] = ()) -> None:
+        """Arrived at (or re-planned from) `here`: release every slot but this one and one reserved ahead."""
+        keep = {here, *keep_ahead}
+        gone = [n for n in self.slot_until if n not in keep]
+        if not gone and self._slot_wait is None:
+            return
+        for n in gone:
+            self.slot_until.pop(n)
+        try:
+            self.ledger.release_slots(self.id, self.clock.now(), keep=[n for n in keep if n in self.slot_until])
+        except LedgerError:
+            self._slots_dirty = True
+
+    def _hold_slots(self) -> None:
+        """Renew the slots I hold before they lapse; after an outage or a restart, make the ledger match
+        where I stand."""
+        if not self.slot_cap:
+            return
+        now = self.clock.now()
+        if self._slot_wait is not None and (self.path[:1] != [self._slot_wait[0]] or self.phase not in (TRAVEL, RETURN)):
+            self._end_wait(now)                          # new task, dropped task or new route: no longer waiting
+        end = self.path[-1] if self.path and self.phase == TRAVEL else None
+        if end in self.slot_cap:
+            self.world.heading[self.id] = end            # sensed by the cost model, as occupancy is (08)
+        else:
+            self.world.heading.pop(self.id, None)
+        try:
+            if self._slots_dirty:
+                # keep where I stand, and the slot I am already on my way into; nothing else
+                keep = [n for n in [self.node] + (self.path[:1] if self.edge_progress > 0 else []) if n in self.slot_cap]
+                self.ledger.release_slots(self.id, now, keep=keep)
+                self.slot_until = {n: self.ledger.reserve_slot(n, self.id, now, force=True) for n in keep}
+                self._slots_dirty = False
+                return
+            if any(n != self.node and self.path[:1] != [n] for n in self.slot_until):
+                self._left_for(self.node, keep_ahead=self.path[:1])     # route changed: let go of the old slot
+            for n, until in list(self.slot_until.items()):
+                if until - now < self.cfg["slot_hold_s"] / 2:
+                    self.slot_until[n] = self.ledger.reserve_slot(n, self.id, now, force=True)
+        except LedgerError:
+            self._slots_dirty = True
+
+    def _alert(self, node: str, workers: list[str], kind: str, severity: Severity, event: Event = Event.MOVEMENT_ALERT) -> None:
+        self._alert_n += 1
+        self.send(event, MovementAlert(alert_id=f"MOV-{self.id}-{self._alert_n:05d}", node=node, worker_ids=workers,
+                                       kind=kind, severity=severity))
+
     def _route_to(self, target: str) -> None:
         path, _ = self.world.route(self.node, target, self.congested, self.cfg["congestion_edge_penalty"])
         self.path, self.edge_progress = path[1:], 0.0
@@ -498,6 +659,8 @@ class ResourceAgent(Agent):
                 continue
             if self._should_yield(nxt):
                 break
+            if self.edge_progress == 0 and not self._slot_ok(nxt):
+                break                                    # the next aisle is full: wait at its entrance
             left = self.world.edge_len(self.node, nxt) - self.edge_progress
             if dist >= left:
                 dist -= left
@@ -506,6 +669,7 @@ class ResourceAgent(Agent):
                 self.path.pop(0)
                 self.world.enter(self.id, self.node)
                 self._yielded_for = None
+                self._left_for(self.node)
             else:
                 self.edge_progress += dist
                 moved += dist

@@ -14,7 +14,7 @@ It contains:
 - **`schema.sql`, `seed.py`** – one database schema for both SQLite and PostgreSQL, plus the demo warehouse.
 - **`run_demo.py`, `run_eval.py`, `tune.py`, `export.py`** – a timeline viewer, the evaluation runner (with confidence intervals and ablations), offline Optuna tuning, and a script that regenerates fixtures and schemas.
 - **`docs/member1_decisions.md`** – every Member 1 design decision and why; **`results/`** – saved evaluation tables.
-- **`tests/`** – 203 tests (157 run anywhere; the other 46 need PostgreSQL or an MQTT broker):
+- **`tests/`** – 248 tests (195 run anywhere; the other 53 need PostgreSQL or an MQTT broker):
   - contract tests
   - ledger tests (on SQLite, and on PostgreSQL when it is available)
   - property-based tests
@@ -26,7 +26,7 @@ It contains:
 
 ```bash
 pip install -r requirements.txt
-python -m pytest -q                         # 185 pass; 48 Postgres and MQTT tests skip without their servers
+python -m pytest -q                         # 195 pass; 53 Postgres and MQTT tests skip without their servers
 python run_demo.py                          # ORD-1024 through zones A, C and D
 python run_demo.py --scenario workload-spike --decisions     # contract net, with every decision explained
 python run_demo.py --list                   # all 19 scenarios
@@ -50,7 +50,7 @@ With PostgreSQL and Mosquitto running (`docker compose up -d`):
 
 ```bash
 BIOHIVE_PG_URL=postgresql://biohive:biohive@localhost:5432/biohive \
-BIOHIVE_MQTT=localhost:1883 python -m pytest -q          # all 233 tests, the ledger tests on both databases
+BIOHIVE_MQTT=localhost:1883 python -m pytest -q          # all 248 tests, the ledger tests on both databases
 ```
 
 ## Dashboard
@@ -93,7 +93,7 @@ Caddy, a Docker image), see [docs/hosting.md](docs/hosting.md).
 | 05 Zone Agent | `zone_agent.py` | Full loop, modes, custody, self-protection, URGENT pre-emption, arbitration follow-up, snapshots and recovery |
 | 06 Signalling | `signalling.py` | Pressure field from three evidence kinds, hysteresis, dwell, quorum, refresh, LOW_STOCK, relevance |
 | 07 Allocation | `zone_agent.py`, `contract_net.py`, `allocation.py`, `scoring.py` | Cost in seconds, look-ahead (queued) reservations, batching with route optimisation, contract net with holds and expected-gain advertising, runner-up on decline, pre-emptive loans, response thresholds |
-| 08 Movement | `world.route`, `resource_agent._walk` | Congestion-aware shortest paths; re-plan around blocks |
+| 08 Movement | `world.route`, `resource_agent._walk`, `ledger.reserve_slot / wait_cycle` | Congestion-aware shortest paths; re-plan around blocks. Movement slots: a mover reserves an aisle in the database before it enters (a narrow aisle takes 2, others 10), waits while it is full, re-routes after `slot_wait_max_s`, and a cycle of waits is broken by one mover stepping aside. Invariant 5 checked every tick; `movement_reservations` switches it off |
 | 09 Coordinator | `services.Coordinator` | Planning by forecast load, PRIORITY_UPDATE, zone arbitration |
 | 10 Task lifecycle | `ledger.py` | State machine v2, leases, holds, CAS, history |
 | 11 Fulfilment | `services.CoreServices._check_order` | Ready only when every pick and tote recovery is done |
@@ -113,7 +113,7 @@ Caddy, a Docker image), see [docs/hosting.md](docs/hosting.md).
 
 These parts of the spec have contracts, tables or configuration keys, but no working behaviour in the reference agents:
 
-- **Space-time reservations, deadlock detection and movement intent (08).** Movers follow congestion-aware shortest paths, and aisle occupancy is counted. Invariant 5 (no two movers in one slot) is therefore not checked.
+- **Space-time path planning (08).** Movers reserve one aisle at a time, for a bounded time, just before they enter it (see 08 above). They do not reserve time windows along a whole path ahead. MOVEMENT_INTENT is sent but no agent reads it yet; the cost model senses which movers are heading for an aisle from the simulated world, as it senses occupancy.
 - **Safety sensors (16).** Stops come from an operator (`Simulation.safety_stop`, or SAFETY_STOP from the dashboard). Nothing detects a hazard and raises a stop by itself.
 - **Mode B as separate processes.** Every message can go through a real Mosquitto broker (`Simulation(mqtt=...)`), but all agents still run in one process on the sim clock. The next step is one launcher per agent, a scaled real-time clock and PostgreSQL.
 - **Multi-line tasks.** A task is still one order line; batching groups tasks, it does not merge them.
@@ -149,7 +149,8 @@ The saved tables and a written summary are in [results/README.md](results/README
 | File | What it proves |
 | --- | --- |
 | `test_contracts.py` | Every event has a model and a fixture that validates and routes. It also covers the v2 topics, QoS and retain rules, the state machine (exact transition count), config bounds, and the spec's W1–W4 cost example to the second. |
-| `test_ledger.py` | Every rule in spec §12.8 and §13, run on SQLite and on PostgreSQL: the inventory fix, two-step reservation, CAS, holds, leases, decline vs expiry, the reassign limit, short pick, cancellation, safety hold, custody, fact replay and dispatch. Also the Member 1 commands: queued reservation, all-or-nothing batches, pre-emption only before start, one loan per worker, and the zone stock view. |
+| `test_ledger.py` | Every rule in spec §12.8 and §13, run on SQLite and on PostgreSQL: the inventory fix, two-step reservation, CAS, holds, leases, decline vs expiry, the reassign limit, short pick, cancellation, safety hold, custody, fact replay and dispatch. Also the Member 1 commands: queued reservation, all-or-nothing batches, pre-emption only before start, one loan per worker, and the zone stock view. Movement slots: capacity, waits, renewal, lapse, forced re-entry after an outage, and finding a cycle of waits. |
+| `test_movement.py` | Movers wait at a full narrow aisle and never overfill it; the off switch reserves nothing; after a database outage the reservations match where movers stand; a deadlock between two aisles on the loops layout is broken by the same mover from both sides, and both get through. |
 | `test_property.py` | Random sequences of ledger commands (Hypothesis) never break an invariant. This test found one real bug, now covered by a regression test: `no_bids` on an ACCEPTED task. |
 | `test_scenarios.py` | All scenarios finish with zero invariant violations and zero contract errors. It also checks that cooperation beats B3, that runs are deterministic for a given seed, and that the baselines run cleanly. Three scenarios also run on PostgreSQL. Member 1 scenarios: a pre-emptive loan arrives before a predictable wave, URGENT pre-emption, noisy congestion, the loops layout, multi-line load. |
 | `test_mqtt.py` | Retained state and its clearing work on a real broker. A recovered agent gets the retained state it missed while down. The happy, workload-spike (contract net, batching, loans) and zone-failure (crash and recovery) scenarios run over MQTT with zero invariant violations. |
