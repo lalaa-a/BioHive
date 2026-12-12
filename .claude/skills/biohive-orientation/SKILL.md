@@ -34,3 +34,7 @@ description: Orient in the BioHive repository before working on it. Use at the s
 | Building and stepping a run | `biohive_sim/sim.py`; scenarios in `scenarios.py` |
 | Runtime invariants and KPIs | `biohive_sim/invariants.py`, `kpis.py` |
 | Central baselines | `biohive_sim/baselines.py` |
+| Safety agent and stops | `biohive_sim/safety.py`; stops are kept in the `safety_stops` table |
+| Live API for the dashboard | `biohive_api/server.py`; sign-in and roles in `biohive_api/auth.py` |
+| Operator dashboard | `dashboard/` (React); browser tests in `dashboard/e2e/` |
+| CI | `.github/workflows/ci.yml` |
