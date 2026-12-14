@@ -39,9 +39,17 @@ Built in PR #10 and PR #12: FastAPI in `biohive_api/`, React in `dashboard/`. Se
 - [ ] Per-person accounts, if the team needs actions recorded by name: a sign-on proxy in front, or users in
   the app (M4)
 
+## Movement and packing
+
+- [x] Space-time reservations, the narrow-aisle gate and yield order, deadlock detection with back-off,
+  liveness (refresh, STOPPED), re-planning past the threshold, movement intents; invariant 5 (M2)
+- [x] Packing and dispatch stub: stations, fixed packing time, verification and label, dispatch (M3)
+- [ ] Agree the KPI shift from one mover per narrow aisle and the packing time; re-run `run_eval.py` and update
+  `results/` (all). See `docs/decisions.md`
+- [ ] Narrow-aisle ETA error stays around 30 s: the gate's wait depends on later arrivals (M1, M2)
+
 ## Not built yet (README, "Not implemented yet")
 
-- [ ] Space-time movement reservations and deadlock detection; invariant 5 (M2)
 - [ ] Agents as separate processes on a real-time clock with PostgreSQL (mode B) (all)
 - [ ] Multi-line tasks (M1, M3)
 - [ ] Broker security: passwords and ACLs (M4)

@@ -234,10 +234,17 @@ class ZoneAgent(Agent):
         handle = t["est_duration_s"] if t else self.cfg["handle_default_s"]
         return handle + self.travel_mean()
 
+    def _overhead_key(self, task_id: str) -> str:
+        """Learned overhead per zone, kept apart for tasks in a narrow aisle: one mover at a time there (08)
+        makes their waits much longer than in the zone's wide aisles."""
+        t = self.ledger.task(task_id)
+        narrow = t is not None and t["graph_node"] in self.world.narrow
+        return f"overhead:{self.zone.value}" + (":narrow" if narrow else "")
+
     def eta(self, task_id: str, raw_finish: float) -> float:
         """Predicted finish = cost-model finish + learned overhead of this zone (L1/L2)."""
         self.predicted[task_id] = raw_finish
-        return raw_finish + self.est.predict(f"overhead:{self.zone.value}", 0.0, self.cfg["eta_overhead_min_n"])
+        return raw_finish + self.est.predict(self._overhead_key(task_id), 0.0, self.cfg["eta_overhead_min_n"])
 
     def remaining_s(self, w: WorkerStatusMsg) -> float:
         return w.queue_s if w.queue_s > 0 else w.load * self.cfg["zone_load_horizon_s"]
@@ -400,7 +407,7 @@ class ZoneAgent(Agent):
         self.exclude.pop(t["task_id"], None)
         raw = self.predicted.pop(t["task_id"], None)
         if raw is not None:                              # learn what the cost model leaves out (accept delay, yields ...)
-            self.est.update(f"overhead:{self.zone.value}", now - raw)
+            self.est.update(self._overhead_key(t["task_id"]), now - raw)
         self.period_done += 1
         if t["deadline_sim"] is None or now <= t["deadline_sim"]:
             self.period_ontime += 1

@@ -12,11 +12,13 @@ from typing import Iterable, Optional
 
 import networkx as nx
 
+from biohive_contracts import Config
 from biohive_core.db import Db
 
 
 class World:
-    def __init__(self, db: Db):
+    def __init__(self, db: Db, cfg: Optional[Config] = None):
+        self.cfg = cfg or Config()
         self.g = nx.DiGraph()
         for r in db.all("SELECT from_node, to_node, distance_m, narrow, restricted FROM location_edges"):
             if not r["restricted"]:
@@ -25,11 +27,17 @@ class World:
         self.capacity = {r["location_id"]: r["capacity"] for r in db.all(
             "SELECT location_id, capacity FROM locations WHERE type = 'AISLE'")}
         self.zone_of = {r["location_id"]: r["zone_id"] for r in db.all("SELECT location_id, zone_id FROM locations")}
+        # an aisle is narrow when a narrow edge leads into or out of it; its passing node is where a mover backs off
+        self.narrow = {n for u, v, d in self.g.edges(data=True) if d["narrow"] for n in (u, v) if n in self.capacity}
+        self.passing = {r["parent_id"]: r["location_id"] for r in db.all(
+            "SELECT location_id, parent_id FROM locations WHERE type = 'PASSING'")}
         self.occupants: dict[str, set[str]] = defaultdict(set)   # aisle -> movers inside
         self.forced: dict[str, float] = {}                      # aisle -> forced occupancy share (scenario)
         self.blocked: set[str] = set()                          # blocked aisles (safety / scenario)
         self.shortage: dict[tuple[str, str], int] = {}          # (sku, location) -> units missing physically
         self._route_cache: dict = {}
+        from .movement import Traffic                           # the space-time reservation table (08)
+        self.traffic = Traffic(self, self.cfg)
 
     # ------------------------------------------------------------ sensing
     def occupancy(self, aisle: str) -> float:
@@ -49,20 +57,43 @@ class World:
         for s in self.occupants.values():
             s.discard(mover)
 
-    # ------------------------------------------------------------ routing (component 08, simplified)
-    def route(self, a: str, b: str, congested: Iterable[str] = (), penalty: float = 0.0) -> tuple[list[str], float]:
-        """Shortest path avoiding blocked aisles; congested aisles cost distance x (1 + penalty)."""
+    # ------------------------------------------------------------ routing (component 08)
+    def edge_terms(self, u: str, v: str, cong: Iterable[str] = (), penalty: float = 0.0) -> tuple[float, float, float]:
+        """(L, G, K) of one edge in metres: length, congestion cost (length x penalty on a congested aisle) and
+        collision risk (length of a narrow edge, where two movers cannot pass)."""
+        d = self.g[u][v]["weight"]
+        return d, (d * penalty if (v in cong or u in cong) else 0.0), (d if self.g[u][v]["narrow"] else 0.0)
+
+    def path_terms(self, path: list[str], congested: Iterable[str] = (), penalty: float = 0.0) -> tuple[float, float, float]:
+        cong = frozenset(congested)
+        L = G = K = 0.0
+        for u, v in zip(path, path[1:]):
+            l, g, k = self.edge_terms(u, v, cong, penalty)
+            L, G, K = L + l, G + g, K + k
+        return L, G, K
+
+    def path_cost(self, path: list[str], congested: Iterable[str] = (), penalty: float = 0.0) -> float:
+        """Cost(R) = alpha L + beta G + gamma K (spec 08), in metres; divide by a speed for seconds."""
+        L, G, K = self.path_terms(path, congested, penalty)
+        return self.cfg["route_alpha"] * L + self.cfg["route_beta"] * G + self.cfg["route_gamma"] * K
+
+    def route(self, a: str, b: str, congested: Iterable[str] = (), penalty: float = 0.0,
+              avoid: Iterable[str] = ()) -> tuple[list[str], float]:
+        """Lowest-cost path (alpha L + beta G + gamma K) avoiding blocked aisles and `avoid`; returns its length.
+        Restricted and one-way edges are respected because they are not in the graph."""
         if a == b:
             return [a], 0.0
-        cong = frozenset(congested)
-        key = (a, b, cong, penalty, frozenset(self.blocked))
+        cong, closed = frozenset(congested), frozenset(self.blocked) | frozenset(avoid)
+        key = (a, b, cong, penalty, closed)
         if key in self._route_cache:
             return self._route_cache[key]
+        al, be, ga = self.cfg["route_alpha"], self.cfg["route_beta"], self.cfg["route_gamma"]
 
         def w(u, v, d):
-            if (v in self.blocked and v != b) or (u in self.blocked and u != a):
+            if (v in closed and v != b) or (u in closed and u != a):
                 return None
-            return d["weight"] * (1 + penalty if (v in cong or u in cong) else 1)
+            l, g, k = self.edge_terms(u, v, cong, penalty)
+            return al * l + be * g + ga * k
         try:
             path = nx.shortest_path(self.g, a, b, weight=w)
             dist = sum(self.g[u][v]["weight"] for u, v in zip(path, path[1:]))

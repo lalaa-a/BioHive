@@ -5,19 +5,20 @@
     "correlation_id": null,
     "causation_id": null,
     "event": "MOVEMENT_ALERT",
-    "sender": "resource-R3",
-    "sim_time": 92.0,
-    "expires_at_sim": 122.0,
-    "timestamp": "2026-01-01T00:01:32Z",
+    "sender": "resource-R2",
+    "sim_time": 40.0,
+    "expires_at_sim": 70.0,
+    "timestamp": "2026-01-01T00:00:40Z",
     "schema_version": 2,
     "payload": {
-      "alert_id": "YLD-R3-00001",
+      "alert_id": "STP-R2-00001",
       "node": "C-04",
       "worker_ids": [
-        "R3"
+        "R2",
+        "W7"
       ],
-      "kind": "YIELD",
-      "severity": "INFO"
+      "kind": "STOPPED",
+      "severity": "WARNING"
     }
   }
 }

@@ -6,8 +6,10 @@ CoreServices ("core-services")
   * lease-expiry and hold-expiry jobs every tick (component 10)
   * Worker Manager (04): writes resource telemetry, detects OFFLINE after 3 missed heartbeats
   * Order Management (03): submit_order() validates and SOFT-reserves; cancel_order()
-  * Fulfilment (11): an order is READY_FOR_DISPATCH only when every pick and tote recovery is done
-  * Packing / dispatch stub (23)
+  * Fulfilment (11): an order goes to packing (CONSOLIDATING) only when every pick and tote recovery is done
+  * Packing and dispatch stub (23): pack_stations stations, a fixed pack_time_s per order (highest priority
+    first, then oldest), quantities verified against staging, READY_FOR_DISPATCH with a label, then DISPATCHED
+    dispatch_after_s later (staging stock leaves). Driven from the database every tick through Ledger commands
 
 Coordinator ("global-coordinator")
   * plans RESERVED orders into tasks, preferring zones with the lowest forecast load
@@ -19,7 +21,8 @@ from __future__ import annotations
 from typing import Optional
 
 from biohive_contracts import (
-    AutonomyLevel, Capability, Config, DecisionType, Event, Priority, ResourceType, TaskType, WorkerStatus, ZoneId, topics,
+    AutonomyLevel, Capability, Config, DecisionType, Event, PRIORITY_WEIGHT, Priority, ResourceType, TaskType, WorkerStatus,
+    ZoneId, topics,
 )
 from biohive_contracts.models import (
     ArbitrationDecision, Escalated, ForecastUpdate, FulfilmentProgress, OrderLine, OrderPayload, OrderPlan,
@@ -47,8 +50,9 @@ class CoreServices(Agent):
         self.ledger = Ledger(db, cfg, publish=self._publish_from_ledger, actor="ledger")
         self.last_seen: dict[str, float] = {}
         self.offline: set[str] = set()
-        self.ready: set[str] = set()
+        self.ready: set[str] = set()                     # orders released to packing
         self._progress: dict[str, int] = {}
+        self.pack_refusals: dict[str, str] = {}          # packing / dispatch steps the ledger refused (23)
         self.listen(topics.ALL_RESOURCE_STATUS)
         self.listen(topics.ALL_RESOURCE_PROGRESS)
         self.listen(topics.ALL_ZONE_TASKS)
@@ -129,8 +133,8 @@ class CoreServices(Agent):
         prog = FulfilmentProgress(order_id=order_id, completed_tasks=len(done), total_tasks=len(rows),
                                   zones_done=sorted({ZoneId(r["owner_zone"]) for r in done}, key=str),
                                   missing_skus=[r["sku"] for r in rows if r["state"] != "COMPLETED"])
-        if self.ledger.order_ready(order_id) and self.ledger.mark_ready(order_id, self.clock.now()):
-            self.ready.add(order_id)
+        if self.ledger.order_ready(order_id) and self.ledger.release_to_packing(order_id, self.clock.now()):
+            self.ready.add(order_id)                       # every pick verified in staging: on to packing (23)
             self.send(Event.FULFILMENT_COMPLETE, prog, correlation_id=order_id)
         elif self._progress.get(order_id) != len(done):
             self._progress[order_id] = len(done)
@@ -149,6 +153,36 @@ class CoreServices(Agent):
         if int(now) % 5 == 0:          # catch orders whose last completion message was lost
             for r in self.db.all("SELECT order_id FROM orders WHERE status IN ('PICKING','PARTIALLY_PICKED')"):
                 self._check_order(r["order_id"])
+        self._pack_and_dispatch(now)
+
+    # ------------------------------------------------------------ packing and dispatch (23, stub)
+    def _pack_and_dispatch(self, now: float) -> None:
+        """Fixed packing time per order at pack_stations stations; dispatch dispatch_after_s after packing.
+        Read from the database every tick, so a restart or a lost message loses nothing."""
+        cfg = self.cfg
+        view = self.ledger.packing_view()
+        for o in view["PACKING"]:
+            if now - o["since"] >= cfg["pack_time_s"]:
+                self._ledger_step(self.ledger.finish_packing, o["order_id"], now)
+        waiting = sorted(view["CONSOLIDATING"], key=lambda o: (-PRIORITY_WEIGHT[Priority(o["priority"])], o["since"],
+                                                                o["order_id"]))
+        free = int(cfg["pack_stations"]) - len(self.ledger.stations_in_use())
+        for o in waiting[:max(0, free)]:
+            if self._ledger_step(self.ledger.start_packing, o["order_id"], now) and cfg["pack_time_s"] <= 0:
+                self._ledger_step(self.ledger.finish_packing, o["order_id"], now)
+        for o in view["READY_FOR_DISPATCH"]:
+            if o["ready_sim"] is not None and now - o["ready_sim"] >= cfg["dispatch_after_s"]:
+                self._ledger_step(self.ledger.dispatch_order, o["order_id"], now)
+
+    def _ledger_step(self, command, order_id: str, now: float) -> bool:
+        try:
+            command(order_id, now)
+            return True
+        except (Rejected, Conflict) as exc:            # e.g. VERIFY_FAILED: the order waits, counted once
+            key = f"{command.__name__}:{order_id}"
+            if key not in self.pack_refusals:
+                self.pack_refusals[key] = str(exc)
+            return False
 
     def on_heartbeat(self) -> None:
         self.heartbeat()

@@ -1052,25 +1052,114 @@ class Ledger:
         return bool(lines) and open_tasks == 0 and all(l["picked_qty"] >= l["quantity"] for l in lines)
 
     def mark_ready(self, order_id: str, now: float) -> bool:
+        """Straight to READY_FOR_DISPATCH, skipping the packing station (tests and tools; the services pack)."""
         n = self.db.rowcount("UPDATE orders SET status = 'READY_FOR_DISPATCH', ready_sim = ? WHERE order_id = ? AND status IN "
                              "('PLANNED','PICKING','PARTIALLY_PICKED','CONSOLIDATING','PACKING')", (now, order_id))
         if n:
             self.db.execute("INSERT INTO order_status_history VALUES (?,?,?,?)", (order_id, "READY_FOR_DISPATCH", now, None))
         return bool(n)
 
+    # Packing and dispatch (23, stub): PICKING -> CONSOLIDATING (every pick in staging, waiting for a station)
+    # -> PACKING (at one of pack_stations stations) -> READY_FOR_DISPATCH (quantities verified, label) -> DISPATCHED
+    # (staging stock leaves). Each step is one transaction guarded by the order's current status, so a repeated
+    # or late call changes nothing.
+    PACK_STATION = "PACK-STATION-{}"
+
+    def release_to_packing(self, order_id: str, now: float) -> bool:
+        """Every pick and tote recovery is done (11): the order waits at consolidation for a packing station."""
+        self._begin()
+        with self.db.tx():
+            if not self.order_ready(order_id):
+                return False
+            n = self.db.rowcount("UPDATE orders SET status = 'CONSOLIDATING' WHERE order_id = ? AND status IN "
+                                 "('PLANNED','PICKING','PARTIALLY_PICKED')", (order_id,))
+            if n:
+                self.db.execute("INSERT INTO order_status_history VALUES (?,?,?,?)", (order_id, "CONSOLIDATING", now, None))
+        self._flush()
+        return bool(n)
+
+    def stations_in_use(self) -> dict[str, str]:
+        """Packing station -> the order on it (orders in PACKING; their station is in the status history)."""
+        rows = self.db.all("SELECT h.order_id, h.reason FROM order_status_history h JOIN orders o ON o.order_id = h.order_id "
+                           "WHERE o.status = 'PACKING' AND h.status = 'PACKING' ORDER BY h.order_id")
+        return {r["reason"]: r["order_id"] for r in rows}
+
+    def start_packing(self, order_id: str, now: float) -> str:
+        """CONSOLIDATING -> PACKING on the lowest free station. Raises Rejected when no station is free."""
+        self._begin()
+        with self.db.tx():
+            o = self.db.one("SELECT status FROM orders WHERE order_id = ?", (order_id,))
+            if not o or o["status"] != "CONSOLIDATING":
+                raise Rejected(f"NOT_CONSOLIDATED {order_id}")
+            used = self.stations_in_use()
+            free = [self.PACK_STATION.format(i) for i in range(1, int(self.cfg["pack_stations"]) + 1)
+                    if self.PACK_STATION.format(i) not in used]
+            if not free:
+                raise Rejected("NO_FREE_STATION")
+            if self.db.rowcount("UPDATE orders SET status = 'PACKING' WHERE order_id = ? AND status = 'CONSOLIDATING'",
+                                (order_id,)) != 1:
+                raise Conflict(f"ORDER_CHANGED {order_id}")
+            self.db.execute("INSERT INTO order_status_history VALUES (?,?,?,?)", (order_id, "PACKING", now, free[0]))
+        self._flush()
+        return free[0]
+
+    def _staging_short(self, order_id: str) -> list[str]:
+        """Quantity verification: every line is picked, and staging holds enough of each SKU for all the orders
+        waiting there (consolidating, packing or ready)."""
+        short = [l["sku"] for l in self.db.all("SELECT sku, quantity, picked_qty FROM order_items WHERE order_id = ?",
+                                               (order_id,)) if l["picked_qty"] < l["quantity"]]
+        need = self.db.all("SELECT i.sku, SUM(i.quantity) AS q FROM order_items i JOIN orders o ON o.order_id = i.order_id "
+                           "WHERE o.status IN ('CONSOLIDATING','PACKING','READY_FOR_DISPATCH') AND i.sku IN "
+                           "(SELECT sku FROM order_items WHERE order_id = ?) GROUP BY i.sku ORDER BY i.sku", (order_id,))
+        for r in need:
+            have = self.db.scalar("SELECT COALESCE(SUM(on_hand - reserved), 0) FROM inventory WHERE sku = ? AND location_id = ?",
+                                  (r["sku"], STAGING)) or 0
+            if have < r["q"]:
+                short.append(r["sku"])
+        return sorted(set(short))
+
+    def finish_packing(self, order_id: str, now: float) -> str:
+        """PACKING -> READY_FOR_DISPATCH after verifying quantities; returns the shipping label."""
+        self._begin()
+        with self.db.tx():
+            o = self.db.one("SELECT status FROM orders WHERE order_id = ?", (order_id,))
+            if not o or o["status"] != "PACKING":
+                raise Rejected(f"NOT_PACKING {order_id}")
+            short = self._staging_short(order_id)
+            if short:
+                raise Rejected(f"VERIFY_FAILED {order_id} short {','.join(short)}")
+            label = f"LBL-{order_id}"
+            self.db.execute("UPDATE orders SET status = 'READY_FOR_DISPATCH', ready_sim = ? WHERE order_id = ?", (now, order_id))
+            self.db.execute("INSERT INTO order_status_history VALUES (?,?,?,?)", (order_id, "READY_FOR_DISPATCH", now, label))
+        self._flush()
+        return label
+
     def dispatch_order(self, order_id: str, now: float) -> None:
+        """READY_FOR_DISPATCH -> DISPATCHED: the order's units leave staging (DISPATCH transactions)."""
         self._begin()
         with self.db.tx():
             o = self.db.one("SELECT status FROM orders WHERE order_id = ?", (order_id,))
             if not o or o["status"] != "READY_FOR_DISPATCH":
                 raise Rejected(f"NOT_READY {order_id}")
-            for l in self.db.all("SELECT sku, quantity FROM order_items WHERE order_id = ?", (order_id,)):
+            for l in self.db.all("SELECT sku, quantity FROM order_items WHERE order_id = ? ORDER BY line", (order_id,)):
                 if self.db.rowcount("UPDATE inventory SET on_hand = on_hand - ?, version = version + 1 WHERE sku = ? "
                                     "AND location_id = ? AND on_hand - reserved >= ?", (l["quantity"], l["sku"], STAGING, l["quantity"])) != 1:
                     raise Rejected(f"STAGING_SHORT {l['sku']}")
                 self._txn(Tx.DISPATCH, l["sku"], l["quantity"], now, STAGING, None, order_id)
             self.db.execute("UPDATE orders SET status = 'DISPATCHED', dispatched_sim = ? WHERE order_id = ?", (now, order_id))
+            self.db.execute("INSERT INTO order_status_history VALUES (?,?,?,?)", (order_id, "DISPATCHED", now, f"LBL-{order_id}"))
         self._flush()
+
+    def packing_view(self) -> dict[str, list[dict]]:
+        """Orders by packing stage, oldest first, with the time they entered it."""
+        rows = self.db.all("SELECT o.order_id, o.status, o.priority, o.ready_sim, MAX(h.sim_time) AS since FROM orders o "
+                           "JOIN order_status_history h ON h.order_id = o.order_id AND h.status = o.status "
+                           "WHERE o.status IN ('CONSOLIDATING','PACKING','READY_FOR_DISPATCH') "
+                           "GROUP BY o.order_id, o.status, o.priority, o.ready_sim ORDER BY since, o.order_id")
+        out: dict[str, list[dict]] = {"CONSOLIDATING": [], "PACKING": [], "READY_FOR_DISPATCH": []}
+        for r in rows:
+            out[r["status"]].append(r)
+        return out
 
     # ================================================================ custody (12) and facts (rule 12)
     def take_custody(self, from_zone: str, to_zone: str, now: float) -> list[str]:

@@ -2,20 +2,20 @@
   "topic": "biohive/zones/C/assistance",
   "envelope": {
     "message_id": "MSG-FIXTURE-ASSISTANCE_OFFER",
-    "correlation_id": "OFFER-A-0001",
+    "correlation_id": "REQ-0004",
     "causation_id": null,
     "event": "ASSISTANCE_OFFER",
     "sender": "zone-agent-A",
-    "sim_time": 70.0,
-    "expires_at_sim": 100.0,
-    "timestamp": "2026-01-01T00:01:10Z",
+    "sim_time": 120.0,
+    "expires_at_sim": 150.0,
+    "timestamp": "2026-01-01T00:02:00Z",
     "schema_version": 2,
     "payload": {
-      "request_id": "OFFER-A-0001",
+      "request_id": null,
       "from_zone": "A",
       "to_zone": "C",
       "worker_ids": [
-        "R1"
+        "W2"
       ],
       "preemptive": true
     }

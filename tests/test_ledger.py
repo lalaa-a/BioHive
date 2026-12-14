@@ -314,6 +314,72 @@ def test_dispatch_removes_stock_from_staging(L):
     assert L.db.scalar("SELECT on_hand FROM inventory WHERE location_id='STAGING-01'") == 0
 
 
+def picked(L, order="ORD-1", lines=(("SKU-101", 2),), k=0, now=1.0):
+    """An order whose every pick is done: its units are in staging. Worker k of each owner zone picks."""
+    for i, t in enumerate(plan(L, order, lines, now)):
+        zone = t["owner_zone"]
+        worker = f"W{3 * 'ABCD'.index(zone) + 1 + k}"
+        run_task(L, t, worker, zone, now)
+        L.confirm_line(t["task_id"], worker, t["quantity"], now + 1, key=f"{order}-{i}")
+        L.complete(t["task_id"], zone, now + 2)
+
+
+def test_packing_flow_consolidate_pack_verify_label_dispatch(L):
+    picked(L)
+    hist = lambda: [(r["status"], r["reason"]) for r in L.db.all(
+        "SELECT status, reason FROM order_status_history WHERE order_id = 'ORD-1' ORDER BY sim_time")]
+    assert L.release_to_packing("ORD-1", 4.0)
+    assert not L.release_to_packing("ORD-1", 4.5)                   # repeated: nothing changes
+    assert L.start_packing("ORD-1", 5.0) == "PACK-STATION-1"
+    assert L.stations_in_use() == {"PACK-STATION-1": "ORD-1"}
+    assert L.finish_packing("ORD-1", 15.0) == "LBL-ORD-1"
+    assert L.db.one("SELECT status, ready_sim FROM orders WHERE order_id = 'ORD-1'") == {"status": "READY_FOR_DISPATCH",
+                                                                                     "ready_sim": 15.0}
+    assert L.stations_in_use() == {}
+    L.dispatch_order("ORD-1", 75.0)
+    with pytest.raises(Rejected):
+        L.dispatch_order("ORD-1", 76.0)                             # dispatched once
+    assert L.db.scalar("SELECT on_hand FROM inventory WHERE location_id='STAGING-01'") == 0
+    assert L.db.scalar("SELECT dispatched_sim FROM orders WHERE order_id = 'ORD-1'") == 75.0
+    assert [s for s, _ in hist()][-4:] == ["CONSOLIDATING", "PACKING", "READY_FOR_DISPATCH", "DISPATCHED"]
+    assert ("PACKING", "PACK-STATION-1") in hist() and ("DISPATCHED", "LBL-ORD-1") in hist()
+
+
+def test_packing_needs_every_pick_and_a_free_station(L):
+    plan(L, "ORD-0")
+    assert not L.release_to_packing("ORD-0", 1.0)                   # nothing picked yet
+    with pytest.raises(Rejected):
+        L.start_packing("ORD-0", 1.0)
+    L.cfg.set("pack_stations", 1)
+    picked(L, "ORD-1", k=0)
+    picked(L, "ORD-2", lines=(("SKU-120", 1),), k=1)
+    assert L.release_to_packing("ORD-1", 4.0) and L.release_to_packing("ORD-2", 4.0)
+    L.start_packing("ORD-1", 5.0)
+    with pytest.raises(Rejected, match="NO_FREE_STATION"):
+        L.start_packing("ORD-2", 5.0)
+    L.finish_packing("ORD-1", 15.0)
+    assert L.start_packing("ORD-2", 15.0) == "PACK-STATION-1"
+
+
+def test_packing_verification_refuses_a_short_staging_area(L):
+    picked(L)
+    L.release_to_packing("ORD-1", 4.0)
+    L.start_packing("ORD-1", 5.0)
+    L.db.execute("UPDATE inventory SET on_hand = on_hand - 1 WHERE sku = 'SKU-101' AND location_id = 'STAGING-01'")
+    with pytest.raises(Rejected, match="VERIFY_FAILED"):
+        L.finish_packing("ORD-1", 15.0)
+    assert L.db.scalar("SELECT status FROM orders WHERE order_id = 'ORD-1'") == "PACKING"
+
+
+def test_cancel_while_packing_returns_the_staged_units_and_frees_the_station(L):
+    picked(L)
+    L.release_to_packing("ORD-1", 4.0)
+    L.start_packing("ORD-1", 5.0)
+    returns = L.cancel_order("ORD-1", 6.0)
+    assert len(returns) == 1 and L.task(returns[0])["source_location"] == "STAGING-01"
+    assert L.stations_in_use() == {}
+
+
 def test_commands_only_accept_their_own_source_states(L):
     """Found by the property test: no_bids() on an ACCEPTED task used the legal ACCEPTED -> AVAILABLE
     arrow and orphaned the worker. Each command now checks its own source states."""

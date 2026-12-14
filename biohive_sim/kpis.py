@@ -6,7 +6,9 @@ import statistics as st
 
 from biohive_contracts import Event
 
-TELEMETRY = {Event.WORKER_LOCATION, Event.MOVEMENT_INTENT, Event.DECISION_RECORD, Event.AGENT_HEARTBEAT,
+# Not counted in messages_per_task: telemetry, including movement (08) routes and intents, which every
+# controller's movers send alike.
+TELEMETRY = {Event.WORKER_LOCATION, Event.MOVEMENT_INTENT, Event.ROUTE_UPDATE, Event.DECISION_RECORD, Event.AGENT_HEARTBEAT,
              Event.RESOURCE_HEARTBEAT, Event.WORKER_STATUS, Event.ZONE_STATUS, Event.FORECAST_UPDATE}
 
 

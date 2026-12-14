@@ -2,24 +2,23 @@
   "topic": "biohive/movement/intent",
   "envelope": {
     "message_id": "MSG-FIXTURE-MOVEMENT_INTENT",
-    "correlation_id": "W1",
+    "correlation_id": "R1",
     "causation_id": null,
     "event": "MOVEMENT_INTENT",
-    "sender": "resource-W1",
-    "sim_time": 120.0,
-    "expires_at_sim": 125.0,
-    "timestamp": "2026-01-01T00:02:00Z",
+    "sender": "resource-R1",
+    "sim_time": 2.0,
+    "expires_at_sim": 7.0,
+    "timestamp": "2026-01-01T00:00:02Z",
     "schema_version": 2,
     "payload": {
-      "worker_id": "W1",
+      "worker_id": "R1",
       "from_node": "A-HUB",
       "next_nodes": [
-        "C-HUB",
-        "C-02"
+        "A-01"
       ],
-      "speed_mps": 1.2,
-      "priority": "NORMAL",
-      "sim_time": 31.0
+      "speed_mps": 1.5,
+      "priority": "HIGH",
+      "sim_time": 2.0
     }
   }
 }
