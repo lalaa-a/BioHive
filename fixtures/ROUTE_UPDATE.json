@@ -5,25 +5,24 @@
     "correlation_id": "TASK-501",
     "causation_id": null,
     "event": "ROUTE_UPDATE",
-    "sender": "movement-engine",
-    "sim_time": 120.0,
-    "expires_at_sim": 150.0,
-    "timestamp": "2026-01-01T00:02:00Z",
+    "sender": "resource-R1",
+    "sim_time": 1.0,
+    "expires_at_sim": 31.0,
+    "timestamp": "2026-01-01T00:00:01Z",
     "schema_version": 2,
     "payload": {
-      "worker_id": "W1",
+      "worker_id": "R1",
       "task_id": "TASK-501",
       "path": [
         "A-HUB",
-        "C-HUB",
-        "C-02"
+        "A-01"
       ],
-      "distance_m": 56.0,
-      "time_s": 46.7,
-      "cost": 71.4,
-      "congestion_cost": 15.4,
+      "distance_m": 12.0,
+      "time_s": 8.0,
+      "cost": 8.0,
+      "congestion_cost": 0.0,
       "risk_cost": 0.0,
-      "reason": "CONGESTION"
+      "reason": "INITIAL"
     }
   }
 }

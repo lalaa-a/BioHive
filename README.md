@@ -93,11 +93,12 @@ Caddy, a Docker image), see [docs/hosting.md](docs/hosting.md).
 | 05 Zone Agent | `zone_agent.py` | Full loop, modes, custody, self-protection, URGENT pre-emption, arbitration follow-up, snapshots and recovery |
 | 06 Signalling | `signalling.py` | Pressure field from three evidence kinds, hysteresis, dwell, quorum, refresh, LOW_STOCK, relevance |
 | 07 Allocation | `zone_agent.py`, `contract_net.py`, `allocation.py`, `scoring.py` | Cost in seconds, look-ahead (queued) reservations, batching with route optimisation, contract net with holds and expected-gain advertising, runner-up on decline, pre-emptive loans, response thresholds |
-| 08 Movement | `world.route`, `resource_agent._walk` | Congestion-aware shortest paths; re-plan around blocks |
+| 08 Movement | `movement.py`, `world.route`, `resource_agent._walk / _gate` | Route cost α·L + β·G + γ·K, space-time reservations over the horizon, a hard gate (one mover in a narrow aisle), yield order (URGENT, humans before robots, lower ID), wait-for-graph deadlock detection with back-off into a passing node, refresh at 3 s and STOPPED alert at 10 s, re-plan only past the threshold, MOVEMENT_INTENT and speed matching in wide aisles, ROUTE_UPDATE, invariant 5 |
 | 09 Coordinator | `services.Coordinator` | Planning by forecast load, PRIORITY_UPDATE, zone arbitration |
 | 10 Task lifecycle | `ledger.py` | State machine v2, leases, holds, CAS, history |
-| 11 Fulfilment | `services.CoreServices._check_order` | Ready only when every pick and tote recovery is done |
+| 11 Fulfilment | `services.CoreServices._check_order` | To packing only when every pick and tote recovery is done |
 | 12 Recovery | Ledger leases, custody, facts, outage grace | Coordinator, zone, worker, ledger and message-loss scenarios |
+| 23 Packing and dispatch (stub) | `ledger.release_to_packing / start_packing / finish_packing / dispatch_order`, `services._pack_and_dispatch` | CONSOLIDATING → PACKING at `pack_stations` stations for `pack_time_s` → quantities verified against staging, label → READY_FOR_DISPATCH → DISPATCHED after `dispatch_after_s` (staging stock leaves) |
 | 13 Communication | `bus.py`, `mqtt_bus.py`, `topics.py` | In-memory with faults; real MQTT 5 tested against Mosquitto |
 | 14 Database | `schema.sql`, `db.py` | SQLite and PostgreSQL 16, both tested |
 | 16 Safety | `safety.py`, `ledger.safety_stop / safety_clear / apply_safety` | Operator stops per target (ALL, ZONE, AISLE, RESOURCE): stored in `safety_stops`, reservations refused, leased tasks ON_HOLD, workers halt, stopped aisles closed to routing. No hazard sensors yet |
@@ -113,7 +114,8 @@ Caddy, a Docker image), see [docs/hosting.md](docs/hosting.md).
 
 These parts of the spec have contracts, tables or configuration keys, but no working behaviour in the reference agents:
 
-- **Space-time reservations, deadlock detection and movement intent (08).** Movers follow congestion-aware shortest paths, and aisle occupancy is counted. Invariant 5 (no two movers in one slot) is therefore not checked.
+- **Real packing (23).** Packing is a stub: a fixed time per order at a fixed number of stations, no packers as resources, no carton choice, no carrier hand-off.
+- **Movement reservations outside the process (08).** The reservation table is floor state held by the simulator, not Ledger state; agents in separate processes (mode B) would need it on the bus or in the database.
 - **Safety sensors (16).** Stops come from an operator (`Simulation.safety_stop`, or SAFETY_STOP from the dashboard). Nothing detects a hazard and raises a stop by itself.
 - **Mode B as separate processes.** Every message can go through a real Mosquitto broker (`Simulation(mqtt=...)`), but all agents still run in one process on the sim clock. The next step is one launcher per agent, a scaled real-time clock and PostgreSQL.
 - **Multi-line tasks.** A task is still one order line; batching groups tasks, it does not merge them.
@@ -149,7 +151,9 @@ The saved tables and a written summary are in [results/README.md](results/README
 | File | What it proves |
 | --- | --- |
 | `test_contracts.py` | Every event has a model and a fixture that validates and routes. It also covers the v2 topics, QoS and retain rules, the state machine (exact transition count), config bounds, and the spec's W1–W4 cost example to the second. |
-| `test_ledger.py` | Every rule in spec §12.8 and §13, run on SQLite and on PostgreSQL: the inventory fix, two-step reservation, CAS, holds, leases, decline vs expiry, the reassign limit, short pick, cancellation, safety hold, custody, fact replay and dispatch. Also the Member 1 commands: queued reservation, all-or-nothing batches, pre-emption only before start, one loan per worker, and the zone stock view. |
+| `test_ledger.py` | Every rule in spec §12.8 and §13, run on SQLite and on PostgreSQL: the inventory fix, two-step reservation, CAS, holds, leases, decline vs expiry, the reassign limit, short pick, cancellation, safety hold, custody, fact replay, and packing and dispatch (stations, verification, labels, cancellation while packing). Also the Member 1 commands: queued reservation, all-or-nothing batches, pre-emption only before start, one loan per worker, and the zone stock view. |
+| `test_movement.py` | Movement and packing: the route risk term, the yield order, bookings and bumping, invariant 5, one mover in a narrow aisle, a constructed deadlock resolved by the lower-priority mover backing off, the STOPPED escalation, re-planning only past the threshold, turning back on an edge, ROUTE_UPDATE and MOVEMENT_INTENT, orders packed at limited stations and dispatched. |
+| `test_section06.py` | Section 06 of the brief: the core mechanism under normal load and under stress (+30 % orders, a blocked aisle, wrong stock records), against B1 greedy on the same orders. Every order completes safely, the wrong records are found and corrected, nobody passes through the blocked aisle, and BIO-HIVE beats B1 on cycle time and travel on at least 4 of 5 seeds. `python section06.py` writes the full report to `results/section06.md`. |
 | `test_property.py` | Random sequences of ledger commands (Hypothesis) never break an invariant. This test found one real bug, now covered by a regression test: `no_bids` on an ACCEPTED task. |
 | `test_scenarios.py` | All scenarios finish with zero invariant violations and zero contract errors. It also checks that cooperation beats B3, that runs are deterministic for a given seed, and that the baselines run cleanly. Three scenarios also run on PostgreSQL. Member 1 scenarios: a pre-emptive loan arrives before a predictable wave, URGENT pre-emption, noisy congestion, the loops layout, multi-line load. |
 | `test_mqtt.py` | Retained state and its clearing work on a real broker. A recovered agent gets the retained state it missed while down. The happy, workload-spike (contract net, batching, loans) and zone-failure (crash and recovery) scenarios run over MQTT with zero invariant violations. |

@@ -498,7 +498,7 @@
     "tunable": false,
     "low": null,
     "high": null,
-    "note": ""
+    "note": "movers book aisle slots this far ahead (space-time reservations)"
   },
   "replan_threshold": {
     "default": 0.15,
@@ -520,6 +520,48 @@
     "low": null,
     "high": null,
     "note": ""
+  },
+  "narrow_aisle_capacity": {
+    "default": 1,
+    "tunable": false,
+    "low": null,
+    "high": null,
+    "note": "movers allowed in a narrow aisle at once (safety: never tunable)"
+  },
+  "movement_refresh_s": {
+    "default": 3.0,
+    "tunable": false,
+    "low": null,
+    "high": null,
+    "note": "a mover waiting at an aisle re-reads the reservations after this"
+  },
+  "movement_neighbors_k": {
+    "default": 7,
+    "tunable": false,
+    "low": null,
+    "high": null,
+    "note": "movement intents are used from the k nearest movers"
+  },
+  "pack_stations": {
+    "default": 2,
+    "tunable": false,
+    "low": null,
+    "high": null,
+    "note": "one packing station per zone pair"
+  },
+  "pack_time_s": {
+    "default": 10.0,
+    "tunable": false,
+    "low": null,
+    "high": null,
+    "note": "fixed packing time per order; 0 = ready as soon as the picks are done"
+  },
+  "dispatch_after_s": {
+    "default": 60.0,
+    "tunable": false,
+    "low": null,
+    "high": null,
+    "note": "a ready order leaves the staging area this long after packing"
   },
   "custody_timeout_s": {
     "default": 30.0,

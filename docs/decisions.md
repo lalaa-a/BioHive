@@ -34,10 +34,37 @@ directly from the code. Add new decisions at the end; mark replaced ones instead
 | D26 | Agents run on a simulated clock and every run is seeded | Evaluations must be repeatable | Only the MQTT runs are non-deterministic |
 | D27 | An idempotency key is bound to the command, task and worker it was first used for | A reused key used to return another command's result and silently change nothing | `ledger_commands` gains `task_id` and `worker_id`; a mismatch raises `Rejected("KEY_REUSED")` |
 | D28 | A lease that has run out is not renewed, even before `expire_leases` processes it | Expiry must mean the same thing to every agent; a late renewal could revive a task already being reassigned | `renew_lease` checks state, assignee and lease in one conditional update inside a transaction |
+| D29 | The movement reservation table (holds, bookings, waits, pockets) is floor state in the simulator (`movement.Traffic`), not Ledger state | Slots change every tick; a transaction per step would dominate the run, and the spec puts movement in the resource agents, not the database | Invariant 5 is checked on that table. Mode B needs it shared on the bus or in the database |
+| D30 | One mover at a time in a narrow aisle (`narrow_aisle_capacity` 1, never tunable), held for the whole stay: in, pick, out | Spec 08: narrow aisles are reserved as a whole for the passing time; it is a safety rule (D13) | Picks in narrow aisles queue. Mean order time rises; see the KPI note below |
+| D31 | Packing and dispatch are a stub driven from the database: `pack_stations` stations, fixed `pack_time_s`, quantity check against staging, `LBL-<order>` label, dispatch `dispatch_after_s` after packing | Spec 23 allows a stub; each step is a guarded Ledger transaction, so restarts and lost messages lose nothing | Order time (`ready_sim`) now includes packing. `pack_time_s` 0 gives the old timing |
 
 D15 to D20 were chosen while fixing the v1 review. D21 to D26 describe v2 as merged in PR #4 and the
 safety stop proposed in `feat/safety-stop`; they await team agreement. D27 and D28 come from the v2 review's
-Ledger findings and also await agreement.
+Ledger findings and also await agreement. D29 to D31 come with movement (08) and packing (23), and also await
+agreement.
+
+**KPI effect of D30 and D31** (mean of seeds 1 to 3, BIO-HIVE controller, mean order time in seconds, `dev`
+against this change). With `narrow_aisle_capacity` 10 and `pack_time_s` 0 the new code gives the old numbers
+within 1 s, so the shift comes from the two rules, not from the movement code. BIO-HIVE stays ahead of B1 and
+B2 in workload-spike (86.1 s against 95.6 and 95.3) and random-load (79.0 against 116.0 and 106.4). It no
+longer beats B3 (no cooperation) on mean order time in workload-spike: 86.1 s against 81.5 s, where `dev` had
+59.4 against 67.3. Loaned workers now queue for zone C's narrow aisle C-04, so lending them helps less. On-time
+rates in workload-spike are 0.89 against 0.93. `test_cooperation_beats_no_cooperation_in_a_spike` still passes,
+but it runs seed 4 only; on seeds 1 to 3 B3 is faster. Whether the RQ1 claim holds needs `run_eval.py` again.
+
+| Scenario | dev | this change | narrow capacity 2 (not the default) |
+| --- | --- | --- | --- |
+| happy | 35.0 | 45.0 | 45.0 |
+| workload-spike | 59.4 | 86.1 | 79.7 |
+| random-load | 52.1 | 79.0 | 66.1 |
+| predictable-wave | 76.1 | 168.3 | 110.0 |
+| congestion (forces C-04 full) | 45.0 | 143.3 | 86.3 |
+
+In workload-spike zone C no longer reaches the point where it asks for assistance, so ASSISTANCE_REQUEST and
+ASSISTANCE_OFFER fixtures are hand-written again; loans through the contract net still happen. Predicted
+finish times stay within about 4 s in wide aisles; in narrow aisles they are off by about 30 s, because the
+wait at the gate depends on who arrives later and on the yield order. The ETA overhead is learned separately
+for narrow-aisle tasks. `results/` still holds the numbers from before this change.
 
 ## Template
 

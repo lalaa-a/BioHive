@@ -87,12 +87,17 @@ def components(w: WorkerStatusMsg, task: dict, world: World, est: EstimatorStore
     if math.isinf(t_travel):
         return None
     t_handle = est.predict(f"handle:{w.worker_id}:{task['task_type']}", task["est_duration_s"])
+    q = w.queue_s if t_queue is None else t_queue
+    node, tr = task["graph_node"], world.traffic
+    if tr.capacity(node) is not None:                  # wait for an aisle slot, from the reservation table (07 B, 08)
+        path = world.route(start, node)[0]
+        edge_s = world.edge_len(path[-2], node) / sp if len(path) > 1 else 0.0
+        t_cong += tr.expected_wait(node, tr.now + max(0.0, q) + t_travel - edge_s, 2 * edge_s + t_handle, w.worker_id)
     batt_pen = 0.0
     if w.resource_type == ResourceType.AMR and w.battery is not None:
         after = w.battery - (t_travel * sp) * cfg["battery_drain_per_m"]
         if after < cfg["battery_opportunity_charge"]:
             batt_pen = (cfg["battery_opportunity_charge"] - after) / cfg["battery_charge_per_s"]
-    q = w.queue_s if t_queue is None else t_queue
     ld = w.load if load is None else load
     return CostComponents(t_travel=round(t_travel, 3), t_queue=round(max(0.0, q), 3), t_cong=round(t_cong, 3),
                           t_handle=round(t_handle, 3), load=min(1.0, max(0.0, ld)), cap_match=1.0,

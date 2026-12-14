@@ -101,10 +101,17 @@ PARAMS: dict[str, Param] = {
     "route_beta": Param(1.0, True, 0.0, 5.0),
     "route_gamma": Param(2.0, True, 0.0, 10.0),
     "congestion_edge_penalty": Param(1.5, True, 0.0, 5.0, "edge weight x (1 + penalty) when congested"),
-    "reservation_horizon_s": Param(20.0),
+    "reservation_horizon_s": Param(20.0, note="movers book aisle slots this far ahead (space-time reservations)"),
     "replan_threshold": Param(0.15, True, 0.05, 0.5),
     "deadlock_backoff_s": Param(3.0),
     "stop_escalate_s": Param(10.0),
+    "narrow_aisle_capacity": Param(1, note="movers allowed in a narrow aisle at once (safety: never tunable)"),
+    "movement_refresh_s": Param(3.0, note="a mover waiting at an aisle re-reads the reservations after this"),
+    "movement_neighbors_k": Param(7, note="movement intents are used from the k nearest movers"),
+    # ---- packing and dispatch (23, stub)
+    "pack_stations": Param(2, note="one packing station per zone pair"),
+    "pack_time_s": Param(10.0, note="fixed packing time per order; 0 = ready as soon as the picks are done"),
+    "dispatch_after_s": Param(60.0, note="a ready order leaves the staging area this long after packing"),
     # ---- recovery (12)
     "custody_timeout_s": Param(30.0),
     "inbox_high_water": Param(500),

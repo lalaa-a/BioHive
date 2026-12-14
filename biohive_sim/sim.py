@@ -84,7 +84,7 @@ class Simulation:
             self.bus = MqttBus(self.clock, **mqtt)
         else:
             self.bus = InMemoryBus(self.clock, seed=seed, delay_s=bus_delay_s, loss=bus_loss)
-        self.world = World(self.db)
+        self.world = World(self.db, self.cfg)
         self.est = EstimatorStore(self.db)
         self.est_path = est_path
         self.est_loaded = self.est.load(est_path) if (est_path and self.cfg["est_warm_start"]) else 0   # L1 warm start
@@ -118,7 +118,7 @@ class Simulation:
         self.console = Agent("dashboard", self.bus, self.clock, self.cfg)
         self.agents: list[Agent] = [self.core, self.safety, self.coordinator, *self.zones.values(),
                                     *([self.central] if self.central else []), *self.resources.values()]
-        self.monitor = InvariantMonitor(self.db)
+        self.monitor = InvariantMonitor(self.db, self.world)
         self.check_every = max(1, check_invariants_every)
         self._ticks = 0
         self._order_n = 0
@@ -129,6 +129,7 @@ class Simulation:
     # ------------------------------------------------------------ time
     def step(self, dt: float = 1.0) -> None:
         self.clock.advance(dt)
+        self.world.traffic.purge(self.clock.now())
         self.bus.pump()
         for a in self.agents:
             a.tick(dt)

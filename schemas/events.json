@@ -271,12 +271,12 @@
   },
   "ASSISTANCE_REQUEST": {
     "payload_model": "AssistanceRequest",
-    "example_topic": "biohive/zones/A/assistance",
+    "example_topic": "biohive/zones/C/assistance",
     "addressed": false,
     "qos": 1,
     "retain": false,
     "ttl_s": 30,
-    "fixture": "harvested"
+    "fixture": "hand-written"
   },
   "ASSISTANCE_OFFER": {
     "payload_model": "AssistanceOffer",
@@ -285,7 +285,7 @@
     "qos": 1,
     "retain": false,
     "ttl_s": 30,
-    "fixture": "harvested"
+    "fixture": "hand-written"
   },
   "WORKER_STATUS": {
     "payload_model": "WorkerStatusMsg",
@@ -411,7 +411,7 @@
     "qos": 1,
     "retain": false,
     "ttl_s": 30,
-    "fixture": "hand-written"
+    "fixture": "harvested"
   },
   "MOVEMENT_INTENT": {
     "payload_model": "MovementIntent",
@@ -420,7 +420,7 @@
     "qos": 0,
     "retain": false,
     "ttl_s": 5,
-    "fixture": "hand-written"
+    "fixture": "harvested"
   },
   "MOVEMENT_ALERT": {
     "payload_model": "MovementAlert",

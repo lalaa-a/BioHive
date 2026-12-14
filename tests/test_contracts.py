@@ -197,7 +197,8 @@ def test_no_safety_or_eligibility_key_is_tunable():
     for k in PARAMS:
         if k.startswith("lease_") or k.startswith("battery_min") or k in (
                 "heartbeat_s", "custody_timeout_s", "offline_after_missed", "max_hops", "reassign_limit",
-                "yield_occupancy", "quorum_sources", "min_signal_dwell_s", "preempt_cooldown_s"):
+                "yield_occupancy", "quorum_sources", "min_signal_dwell_s", "preempt_cooldown_s",
+                "narrow_aisle_capacity"):
             assert k not in tunable, k
     for k in tunable:                                 # every tunable key has bounds for the optimiser
         assert PARAMS[k].low is not None and PARAMS[k].high is not None, k

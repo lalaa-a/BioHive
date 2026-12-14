@@ -8,3 +8,8 @@ results*.csv
 .env
 .env.*
 !.env.example
+.venv/
+.venv-1/
+.vscode/
+.RUNNING/
+

@@ -127,7 +127,7 @@ class SignalEngine:
         return sum(1 for k, t in self.evidence[aisle].items() if now - t <= win)
 
     def on_movement_alert(self, env, p: MovementAlert) -> None:
-        if p.kind == "YIELD" and p.node in self.yields:
+        if p.kind in ("YIELD", "STOPPED") and p.node in self.yields:   # a mover had to wait: movement evidence
             self.yields[p.node].append(self.host.clock.now())
 
     def sense(self, dt: float) -> None:

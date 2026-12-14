@@ -5,14 +5,17 @@
      one open bid hold and one active loan
   3  0 <= reserved <= on_hand on every inventory row
   4  a task in a final state never changes  (checked from task_history)
+  5  no two movers in one reserved slot: no aisle holds more movers than its capacity (a narrow aisle one),
+     every mover in or entering an aisle holds its slot, a passing node holds one mover
+     (checked on the space-time reservation table, movement.py)
   6  no expired signal is acted on          (checked by every agent's inbox; counted, not here)
-  7  every READY_FOR_DISPATCH order has every line picked
+  7  every order released to packing, packed or dispatched has every line picked
   8  stock is conserved: sum(on_hand) changes only through RECEIVE / ADJUST / DISPATCH
   +  leased states carry a lease; a worker's active_task_id matches the task's assigned_worker
-Invariant 5 (no two movers in one reserved slot) needs space-time reservations, which the toy
-movement model does not implement (see README "not implemented yet").
 """
 from __future__ import annotations
+
+from typing import Optional
 
 from biohive_core.db import Db
 
@@ -53,13 +56,14 @@ CHECKS = {
         "SELECT task_id FROM task_history WHERE from_state IN ('COMPLETED','CANCELLED','FAILED')",
     "7_ready_orders_fully_picked":
         "SELECT o.order_id FROM orders o JOIN order_items i ON i.order_id = o.order_id "
-        "WHERE o.status IN ('READY_FOR_DISPATCH','DISPATCHED') AND i.picked_qty < i.quantity",
+        "WHERE o.status IN ('CONSOLIDATING','PACKING','READY_FOR_DISPATCH','DISPATCHED') AND i.picked_qty < i.quantity",
 }
 
 
 class InvariantMonitor:
-    def __init__(self, db: Db):
+    def __init__(self, db: Db, world: Optional[object] = None):
         self.db = db
+        self.world = world
         self.violations: list[tuple[float, str, list]] = []
         self.baseline_stock = self._total_stock()
         self.checks = 0
@@ -85,6 +89,10 @@ class InvariantMonitor:
         actual = self._total_stock()
         if actual != expected:
             found.append(("8_stock_conserved", [f"expected {expected} got {actual}"]))
+        if self.world is not None:
+            slots = self.world.traffic.violations()
+            if slots:
+                found.append(("5_no_two_movers_in_one_slot", slots[:5]))
         for name, rows in found:
             self.violations.append((now, name, rows))
         return found

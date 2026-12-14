@@ -252,6 +252,7 @@ function Header({ snap, layout, offline }: { snap: Snapshot; layout: NonNullable
       <div className="flex items-center gap-3 text-xs text-muted-foreground">
         <span><b className="text-foreground">{open}</b> open orders</span>
         <span><b className="text-foreground">{snap.order_counts.READY_FOR_DISPATCH ?? 0}</b> ready</span>
+        <span><b className="text-foreground">{snap.order_counts.DISPATCHED ?? 0}</b> dispatched</span>
         <Indicator ok={s.coordinator_alive} icon={<Network className="size-3.5" />} label={`coordinator ${s.coordinator_alive ? s.coordinator_mode.toLowerCase() : 'down'}`} />
         <Indicator ok={s.ledger_available} icon={<Database className="size-3.5" />} label={s.ledger_available ? 'ledger' : 'ledger down'} />
         {s.bus_loss > 0 && <span className="text-amber-500">loss {(s.bus_loss * 100).toFixed(0)}%</span>}

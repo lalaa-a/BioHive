@@ -8,9 +8,17 @@ Messages and ledger calls (rule 11: executor reports, owner writes):
      batch_id ...................... pick batch (07 A2): every member is CONFIRMed at once and
                                      done in the award's sequence
      busy, but the ledger says my task was taken away (URGENT pre-emption, 07 G) -> drop it, take the new one
-  travel ........................... congestion-aware route; enters/leaves aisles in the world;
-                                     waits (yield_wait_s) before entering a nearly full aisle and says so
-                                     with MOVEMENT_ALERT(kind=YIELD) (evidence for 06 S1)
+  travel (08) ...................... route of lowest alpha L + beta G + gamma K (ROUTE_UPDATE); aisle slots
+                                     booked for reservation_horizon_s; an aisle is entered only through the
+                                     gate of the reservation table (movement.py), in the spec's yield order;
+                                     MOVEMENT_INTENT to neighbours at every edge, and speed matched to a
+                                     slower mover ahead in a wide aisle; waits (yield_wait_s) before entering
+                                     a nearly full aisle and says so with MOVEMENT_ALERT(kind=YIELD) (06 S1)
+     waiting at a full aisle ....... after movement_refresh_s: re-book or take a better route (CONFLICT);
+                                     after stop_escalate_s: MOVEMENT_ALERT(kind=STOPPED) and a route around it;
+                                     in a wait-for cycle, the lowest-priority mover backs off into its aisle's
+                                     passing node for deadlock_backoff_s (DEADLOCK_RESOLVED), then re-plans
+     CONGESTION / AISLE_BLOCKED .... re-plan at the next node only if the route cost changes by > replan_threshold
   arrival .......................... TASK_PROGRESS(TRAVEL, measured duration) for learning (L2), then
                                      TASK_PROGRESS(STARTED) -> owner moves task to IN_PROGRESS
   pick ............................. Ledger.confirm_line (its OWN bound lines only); a hidden
@@ -25,21 +33,23 @@ Messages and ledger calls (rule 11: executor reports, owner writes):
 """
 from __future__ import annotations
 
+import math
 import random
 import zlib
 from typing import Optional
 
 from biohive_contracts import (
-    Capability, Config, DecisionType, Event, FactType, ResourceType, SELF_SELECT_TYPES, Severity, TaskType,
+    Capability, Config, DecisionType, Event, FactType, Priority, ResourceType, SELF_SELECT_TYPES, Severity, TaskType,
     WorkerStatus, ZoneId, self_select_probability, stimulus, theta_after_idle, theta_after_work, topics,
 )
 from biohive_contracts.models import (
-    Award, Confirm, Decline, Fact, LeaseEvent, MovementAlert, OptionScore, ResourceHeartbeat, Signal, TaskCreated,
-    TaskProgress, WorkerLoan, WorkerLocation, WorkerStatusMsg,
+    Award, Confirm, Decline, Fact, LeaseEvent, MovementAlert, MovementIntent, OptionScore, ResourceHeartbeat,
+    RouteUpdate, Signal, TaskCreated, TaskProgress, WorkerLoan, WorkerLocation, WorkerStatusMsg,
 )
 from biohive_core.ledger import Conflict, Ledger, LedgerError, Rejected
 
 from .learning import ChangeRegistry, EstimatorStore
+from .movement import mover_priority
 from .runtime import Agent
 from .safety import SafetyView
 
@@ -104,9 +114,18 @@ class ResourceAgent(Agent):
         self._status_before_halt: Optional[WorkerStatus] = None
         self._since_hold_check = 0.0
         self._since_stop_sync = 0.0
+        # movement (08)
+        self.traffic = world.traffic
+        self._on_edge = False                           # passed the gate of path[0]: holding it, moving along the edge
+        self._edge_speed = self.speed
+        self._wait_since: Optional[float] = None
+        self._refreshed = self._escalated = False
+        self._backoff_until = 0.0
+        self._replan: Optional[str] = None              # reason for a re-plan due at the next node
+        self.intents: dict[str, MovementIntent] = {}    # neighbours' last MOVEMENT_INTENT
 
         self._patterns = [topics.resource_topic(self.id, "commands"), topics.ALL_ZONE_SIGNALS, topics.ALL_ZONE_TASKS,
-                          topics.ALL_ZONE_ASSISTANCE, topics.ALL_SAFETY]
+                          topics.ALL_ZONE_ASSISTANCE, topics.ALL_SAFETY, topics.MOVEMENT_INTENT]
         for pattern in self._patterns:
             self.listen(pattern)
         self.on(Event.AWARD, self._on_award)
@@ -121,6 +140,7 @@ class ResourceAgent(Agent):
         self.on(Event.SAFETY_STOP, lambda e, p: self.safety.apply(e.event, p))
         self.on(Event.SAFETY_CLEAR, lambda e, p: self.safety.apply(e.event, p))
         self.on(Event.TASK_STATUS, self._on_task_status)
+        self.on(Event.MOVEMENT_INTENT, self._on_intent)
 
     # ------------------------------------------------------------ status messages
     def remaining_s(self) -> float:
@@ -162,10 +182,17 @@ class ResourceAgent(Agent):
     def _on_signal(self, env, p: Signal) -> None:
         if not p.aisle:
             return
+        before = set(self.congested)
         if p.signal.value in ("CONGESTION", "AISLE_BLOCKED"):
             self.congested.add(p.aisle)
         else:
             self.congested.discard(p.aisle)
+        if self.congested != before and self.path and self._replan is None:
+            self._replan = "BLOCKED" if p.signal.value == "AISLE_BLOCKED" else "CONGESTION"   # checked at the next node
+
+    def _on_intent(self, env, p: MovementIntent) -> None:
+        if p.worker_id != self.id:
+            self.intents[p.worker_id] = p
 
     def _on_task_created(self, env, p: TaskCreated) -> None:
         if p.task_type in SELF_SELECT_TYPES:
@@ -279,12 +306,27 @@ class ResourceAgent(Agent):
     def crash(self) -> None:
         super().crash()
         self.world.leave_all(self.id)
+        self.traffic.release_all(self.id)               # a crashed mover leaves the floor, as for occupancy
 
     def recover(self) -> None:
         super().recover()
         self._drop("RESTORED")
+        self._rejoin_floor()
         self.status = WorkerStatus.AVAILABLE
         self.publish_status()
+
+    def _rejoin_floor(self) -> None:
+        """Back on the floor where I stopped: take my aisle's slot, else its passing node, else my base hub."""
+        tr, node = self.traffic, self.node
+        if tr.capacity(node) is None:
+            return
+        if tr.can_enter(self.id, node, self.clock.now(), 0.0, self._prio())[0]:
+            tr.enter(self.id, node, self.clock.now() + 1)
+        elif tr.pocket_free(node):
+            tr.to_pocket(self.id, node)
+        else:
+            self.node = f"{self.base_zone()}-HUB"
+            self.world.enter(self.id, self.node)
 
     def _drop(self, why: str, keep_zone: bool = False) -> None:
         self.stats[f"dropped_{why}"] += 1
@@ -295,8 +337,17 @@ class ResourceAgent(Agent):
             self.confirming.clear()
         self.task, self.reservation, self.owner_zone = None, None, None
         self.phase, self.path, self.status = IDLE, [], WorkerStatus.AVAILABLE
+        self._stop_moving()
         if not keep_zone:
             self.zone = self.base_zone()
+
+    def _stop_moving(self) -> None:
+        """No route any more: stand at my node (keeping only its slot) and forget bookings and waits."""
+        self.edge_progress, self._on_edge, self._replan = 0.0, False, None
+        self._wait_since, self._refreshed, self._escalated = None, False, False
+        self.traffic.keep_only(self.id, {self.node})
+        self.traffic.clear_bookings(self.id)
+        self.traffic.stop_waiting(self.id)
 
     # ------------------------------------------------------------ tick
     # ------------------------------------------------------------ safety (16)
@@ -362,6 +413,14 @@ class ResourceAgent(Agent):
             self._unhold()
 
     def step(self, dt: float) -> None:
+        self._step(dt)
+        now = self.clock.now()
+        self.traffic.extend(self.id, now)               # a slot is kept while I am still in it
+        self.traffic.report(self.id, self.node, self.path[0] if (self._on_edge and self.path) else None)
+        if len(self.intents) > 4 * self.cfg["movement_neighbors_k"]:
+            self.intents = {w: i for w, i in self.intents.items() if now - i.sim_time < 60}
+
+    def _step(self, dt: float) -> None:
         self._sync_stops(dt)
         why = self.halt_reason()
         if why:
@@ -412,9 +471,11 @@ class ResourceAgent(Agent):
                                                             speed_mps=self.speed, sim_time=self.clock.now()))
 
     def _start_leg(self) -> None:
+        mid_edge = self._on_edge and self.edge_progress > 0
         self._route_to(self.task.graph_node)
         self.phase = TRAVEL
-        self._leg_from, self._leg_t0 = self.node, self.clock.now()
+        # a leg that starts part-way along an edge is not a node-to-node time: do not learn from it (L2)
+        self._leg_from, self._leg_t0 = (None if mid_edge else self.node), self.clock.now()
 
     def _resend_confirms(self) -> None:
         """A CONFIRM can be refused while the owner has not activated a queued task yet, or be lost:
@@ -465,9 +526,209 @@ class ResourceAgent(Agent):
         except LedgerError:
             pass                                           # ledger down: keep working (DEGRADED)
 
-    def _route_to(self, target: str) -> None:
-        path, _ = self.world.route(self.node, target, self.congested, self.cfg["congestion_edge_penalty"])
-        self.path, self.edge_progress = path[1:], 0.0
+    # ------------------------------------------------------------ movement (08)
+    def _prio(self):
+        urgent = self.task is not None and self.task.priority == Priority.URGENT
+        return mover_priority(self.id, self.rtype == ResourceType.AMR, urgent)
+
+    def _route_to(self, target: str, reason: str = "INITIAL", avoid: tuple = ()) -> None:
+        """Plan the route of lowest alpha L + beta G + gamma K, book its aisle slots and publish ROUTE_UPDATE.
+        Mid-edge, the edge is finished first and the new route starts at its end."""
+        pen = self.cfg["congestion_edge_penalty"]
+        mid = self._on_edge and self.edge_progress > 0 and self.path
+        if mid and self.world.g.has_edge(self.path[0], self.node):
+            back, _ = self.world.route(self.node, target, self.congested, pen, avoid)
+            ahead, _ = self.world.route(self.path[0], target, self.congested, pen, avoid)
+            left = self.world.edge_len(self.node, self.path[0]) - self.edge_progress
+            if back and (not ahead or self.edge_progress + self.world.path_cost(back, self.congested, pen)
+                         < left + self.world.path_cost(ahead, self.congested, pen)):
+                head = self.path[0]                     # turn around on the edge: I hold both ends already
+                self.node, self.path = head, [self.node]
+                self.edge_progress = self.world.edge_len(head, self.path[0]) - self.edge_progress
+                self.stats["turned_back"] += 1
+        start = self.path[0] if mid else self.node
+        path, _ = self.world.route(start, target, self.congested, pen, avoid)
+        if not path and avoid:
+            path, _ = self.world.route(start, target, self.congested, pen)
+        if mid:
+            self.path = list(path) if path else [start]        # a copy: route() returns its cached list
+        else:
+            if self._on_edge:                              # gate passed but not moved yet: give the slot back
+                self.traffic.keep_only(self.id, {self.node})
+            self.path, self.edge_progress, self._on_edge = path[1:], 0.0, False
+        self._wait_since, self._refreshed, self._escalated = None, False, False
+        self.traffic.stop_waiting(self.id)
+        self.traffic.clear_bookings(self.id)
+        waits = self._book_ahead()
+        if self.path:
+            self._publish_route([self.node] + self.path, reason, waits)
+
+    def _publish_route(self, nodes: list[str], reason: str, waits: float) -> None:
+        cfg, pen = self.cfg, self.cfg["congestion_edge_penalty"]
+        L, G, K = self.world.path_terms(nodes, self.congested, pen)
+        sp = self.speed
+        self.send(Event.ROUTE_UPDATE, RouteUpdate(
+            worker_id=self.id, task_id=self.task.task_id if self.task else None, path=nodes, distance_m=round(L, 3),
+            time_s=round(L / sp + waits, 3), cost=round((cfg["route_alpha"] * L + cfg["route_beta"] * G
+                                                        + cfg["route_gamma"] * K) / sp, 3),
+            congestion_cost=round(cfg["route_beta"] * G / sp, 3), risk_cost=round(cfg["route_gamma"] * K / sp, 3),
+            reason=reason), correlation_id=self.task.task_id if self.task else self.id)
+
+    def _dwell_at(self, node: str) -> float:
+        if self.phase in (TRAVEL, CONFIRMING) and self.task is not None and node == self.task.graph_node:
+            return float(self.task.estimated_duration_s)
+        return 0.0
+
+    def _book_ahead(self) -> float:
+        """Book the aisle slots of my route for the next reservation_horizon_s (cooperative planning).
+        Returns the planned waits in seconds."""
+        tr, now = self.traffic, self.clock.now()
+        horizon, prio, sp = now + self.cfg["reservation_horizon_s"], self._prio(), self.speed
+        t, waits, prev, nodes = now, 0.0, self.node, list(self.path)
+        if self._on_edge and nodes:
+            t += max(0.0, self.world.edge_len(prev, nodes[0]) - self.edge_progress) / self._edge_speed
+            prev = nodes.pop(0)
+        for i, v in enumerate(nodes):
+            if t > horizon:
+                break
+            edge_t = self.world.edge_len(prev, v) / sp
+            if tr.capacity(v) is not None and not tr.holds_node(self.id, v):
+                out_t = self.world.edge_len(v, nodes[i + 1]) / sp if i + 1 < len(nodes) else edge_t
+                got = tr.book(self.id, v, t, t + edge_t + self._dwell_at(v) + out_t, prio, now)
+                if got is None:
+                    break
+                waits += got - t
+                t = got
+            t += edge_t
+            prev = v
+        return waits
+
+    def _maybe_replan(self) -> None:
+        """At a node: re-plan only when the route cost changed by more than replan_threshold (spec 08)."""
+        reason, self._replan = self._replan, None
+        if self.id in self.traffic.bumped:              # a higher-priority mover took my planned slot
+            self.traffic.bumped.discard(self.id)
+            self._book_ahead()
+        if reason is None or not self.path:
+            return
+        pen, target = self.cfg["congestion_edge_penalty"], self.path[-1]
+        if reason == "DEADLOCK":                        # after a back-off: plan and book again from here
+            self.stats["replans"] += 1
+            return self._route_to(target, reason)
+        cur = [self.node] + self.path
+        new, _ = self.world.route(self.node, target, self.congested, pen)
+        if not new or new == cur:
+            return
+        if self.world.path_cost(cur, self.congested, pen) > (1 + self.cfg["replan_threshold"]) * self.world.path_cost(
+                new, self.congested, pen):
+            self.stats["replans"] += 1
+            self._route_to(target, reason)
+
+    def _flow_speed(self, u: str, v: str) -> float:
+        """Starling rule: in a wide aisle, do not run into a slower mover ahead on the same edge. Only the
+        k nearest movers' intents count (topological neighbours)."""
+        tr, now = self.traffic, self.clock.now()
+        if tr.capacity(v) is None or v in self.world.narrow or not self.intents:
+            return self.speed
+        x, y = self.world.xy[u]
+        near = sorted((w for w in self.intents.values() if w.from_node in self.world.xy),
+                      key=lambda w: (math.dist((x, y), self.world.xy[w.from_node]), w.worker_id))
+        speed = self.speed
+        for w in near[:int(self.cfg["movement_neighbors_k"])]:
+            if w.from_node == u and w.next_nodes[:1] == [v] and w.speed_mps > 0 \
+                    and now < w.sim_time + self.world.edge_len(u, v) / w.speed_mps:
+                speed = min(speed, w.speed_mps)
+        if speed < self.speed:
+            self.stats["flow_matched"] += 1
+        return speed
+
+    def _gate(self, nxt: str) -> bool:
+        """Start the edge to nxt only if the reservation table admits me (hard rule, invariant 5)."""
+        tr, now, prio = self.traffic, self.clock.now(), self._prio()
+        edge_t = self.world.edge_len(self.node, nxt) / self.speed
+        need = [n for n in (self.node, nxt) if tr.capacity(n) is not None and not tr.holds_node(self.id, n)]
+        for n in need:
+            ok, holders = tr.can_enter(self.id, n, now, edge_t, prio)
+            if not ok:
+                self._blocked_at(n, holders)
+                return False
+        stay = 2 * edge_t + self._dwell_at(nxt)
+        for n in need:
+            tr.enter(self.id, n, now + stay)
+        tr.leave_pocket(self.id)
+        tr.stop_waiting(self.id)
+        self._wait_since, self._refreshed, self._escalated = None, False, False
+        self._on_edge = True
+        self._edge_speed = self._flow_speed(self.node, nxt)
+        prio_label = self.task.priority if self.task is not None else Priority.NORMAL
+        self.send(Event.MOVEMENT_INTENT, MovementIntent(worker_id=self.id, from_node=self.node, next_nodes=self.path[:3],
+                                                        speed_mps=self._edge_speed, priority=prio_label, sim_time=now),
+                  correlation_id=self.id)
+        return True
+
+    def _blocked_at(self, node: str, holders: list[str]) -> None:
+        """Waiting for a full aisle: liveness (refresh, escalate) and deadlock detection (spec 08)."""
+        tr, now, cfg = self.traffic, self.clock.now(), self.cfg
+        since = tr.wait(self.id, node, now, self._prio())
+        self._wait_since = since
+        self.stats["gate_wait_ticks"] += 1
+        cycle = tr.find_cycle(self.id)
+        if cycle:
+            self._resolve_deadlock(cycle)
+            return
+        waited = now - since
+        target = self.path[-1] if self.path else None
+        if waited >= cfg["movement_refresh_s"] and not self._refreshed:
+            self._refreshed = True                          # fresh data: re-book, or take a clearly better route
+            self.stats["refreshes"] += 1
+            waits = self._book_ahead()
+            if node != target and node != self.node and target is not None:
+                pen = cfg["congestion_edge_penalty"]
+                alt, _ = self.world.route(self.node, target, self.congested, pen, avoid=(node,))
+                cur_s = self.world.path_terms([self.node] + self.path)[0] / self.speed + waits
+                if alt and self.world.path_terms(alt)[0] / self.speed < cur_s:
+                    self._route_to(target, "CONFLICT", avoid=(node,))
+                    self._refreshed = True
+        if waited >= cfg["stop_escalate_s"] and not self._escalated:
+            self._escalated = True
+            self.stats["escalations"] += 1
+            self._alert_n += 1
+            self.send(Event.MOVEMENT_ALERT, MovementAlert(alert_id=f"STP-{self.id}-{self._alert_n:05d}", node=node,
+                                                          worker_ids=[self.id] + holders, kind="STOPPED",
+                                                          severity=Severity.WARNING))
+            if node != target and node != self.node and target is not None:
+                alt, _ = self.world.route(self.node, target, self.congested, cfg["congestion_edge_penalty"], avoid=(node,))
+                if alt:
+                    self._route_to(target, "CONFLICT", avoid=(node,))
+                    self._refreshed = self._escalated = True
+
+    def _resolve_deadlock(self, cycle: list[str]) -> None:
+        """The lowest-priority mover of the cycle that has a free passing node backs off into it. Every member
+        sees the same cycle; only that mover acts."""
+        tr = self.traffic
+        able = [m for m in cycle if m in tr.at and m in tr.waiting and tr.pocket_free(tr.at[m][0])]
+        if not able:
+            self.stats["deadlock_unresolved"] += 1
+            return
+        victim = max(able, key=lambda m: tr.waiting[m][2])
+        if victim != self.id:
+            return
+        ranked = sorted(cycle, key=lambda m: tr.waiting[m][2] if m in tr.waiting else ())
+        aisle, now = self.node, self.clock.now()
+        tr.to_pocket(self.id, aisle)
+        self._backoff_until = now + self.cfg["deadlock_backoff_s"]
+        self._replan = "DEADLOCK"
+        self._wait_since, self._refreshed, self._escalated = None, False, False
+        self.stats["deadlock_backoffs"] += 1
+        self._alert_n += 1
+        others = sorted(m for m in cycle if m != self.id)
+        self.send(Event.DEADLOCK_RESOLVED, MovementAlert(alert_id=f"DLK-{self.id}-{self._alert_n:05d}", node=aisle,
+                                                         worker_ids=[self.id] + others, kind="BACKOFF",
+                                                         severity=Severity.WARNING))
+        self.decision(DecisionType.REROUTE, self.task.task_id if self.task else self.id, self.world.passing[aisle],
+                      f"deadlock with {', '.join(others)}: lowest priority, backed off into {self.world.passing[aisle]}",
+                      options=[OptionScore(option=m, cost_s=0.0, terms={"priority_rank": float(i)})
+                               for i, m in enumerate(ranked)])
 
     def _should_yield(self, nxt: str) -> bool:
         """08 hook for 06 S1: wait once before entering a nearly full aisle, and report it."""
@@ -487,29 +748,42 @@ class ResourceAgent(Agent):
         return True
 
     def _walk(self, dt: float) -> None:
-        dist = self.speed * dt
+        if self.clock.now() < self._backoff_until:      # in a passing node, letting a deadlocked mover through
+            return
+        time_left = dt
         moved = 0.0
-        while dist > 0 and self.path:
-            nxt = self.path[0]
-            if nxt in self.world.blocked and nxt != (self.task.graph_node if self.task else None):
-                self._route_to(self.path[-1])            # re-plan around a block
-                if not self.path or self.path[0] == nxt:
+        while time_left > 1e-9 and self.path:
+            if not self._on_edge:                       # at a node: decisions happen only here
+                self._maybe_replan()
+                if not self.path:
                     break
-                continue
-            if self._should_yield(nxt):
-                break
+                nxt = self.path[0]
+                if nxt in self.world.blocked and nxt != (self.task.graph_node if self.task else None):
+                    self._route_to(self.path[-1], "BLOCKED")   # re-plan around a block
+                    if not self.path or self.path[0] == nxt:
+                        break
+                    continue
+                if self._should_yield(nxt) or not self._gate(nxt):
+                    break
+            nxt = self.path[0]
             left = self.world.edge_len(self.node, nxt) - self.edge_progress
-            if dist >= left:
-                dist -= left
+            reach = self._edge_speed * time_left
+            if reach >= left:
+                time_left -= left / self._edge_speed
                 moved += left
-                self.node, self.edge_progress = nxt, 0.0
+                prev = self.node
+                self.node, self.edge_progress, self._on_edge = nxt, 0.0, False
                 self.path.pop(0)
+                self.traffic.keep_only(self.id, {nxt})  # off the edge: the slot of the node I left is free
                 self.world.enter(self.id, self.node)
                 self._yielded_for = None
+                self._edge_speed = self.speed
+                if self.path and prev != nxt:
+                    self._book_ahead()                  # rolling bookings for the next horizon
             else:
-                self.edge_progress += dist
-                moved += dist
-                dist = 0
+                self.edge_progress += reach
+                moved += reach
+                time_left = 0.0
         self.dist_m += moved
         if self.battery is not None:
             self.battery = max(0.0, self.battery - moved * self.cfg["battery_drain_per_m"])

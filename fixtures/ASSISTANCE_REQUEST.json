@@ -1,21 +1,24 @@
 {
-  "topic": "biohive/zones/A/assistance",
+  "topic": "biohive/zones/C/assistance",
   "envelope": {
     "message_id": "MSG-FIXTURE-ASSISTANCE_REQUEST",
-    "correlation_id": "OFFER-A-0001",
-    "causation_id": "MSG-FIXTURE-CAUSE",
+    "correlation_id": "REQ-0004",
+    "causation_id": null,
     "event": "ASSISTANCE_REQUEST",
     "sender": "zone-agent-C",
-    "sim_time": 70.0,
-    "expires_at_sim": 100.0,
-    "timestamp": "2026-01-01T00:01:10Z",
+    "sim_time": 120.0,
+    "expires_at_sim": 150.0,
+    "timestamp": "2026-01-01T00:02:00Z",
     "schema_version": 2,
     "payload": {
-      "request_id": "OFFER-A-0001",
-      "zone": "A",
-      "task_ids": [],
-      "workers_needed": 1,
-      "reason": "PREEMPTIVE_LOAN_ACCEPTED"
+      "request_id": "REQ-0004",
+      "zone": "C",
+      "task_ids": [
+        "TASK-501",
+        "TASK-504"
+      ],
+      "workers_needed": 2,
+      "reason": "WORKLOAD_SPIKE"
     }
   }
 }
