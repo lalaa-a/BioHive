@@ -47,6 +47,8 @@ A reverse proxy in front always needs a token. The server refuses to start in lo
 ## Run it with Docker and HTTPS
 
 You need a server with Docker and a domain name pointing at it. Ports 80 and 443 must be open.
+On Azure for Students, [hosting-azure.md](hosting-azure.md) walks through it step by step, with a free VM and a free
+Azure DNS name.
 
 ```bash
 cp deploy/hosting/.env.example deploy/hosting/.env     # set BIOHIVE_DOMAIN and the tokens
