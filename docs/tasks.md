@@ -35,7 +35,8 @@ Built in PR #10 and PR #12: FastAPI in `biohive_api/`, React in `dashboard/`. Se
 - [x] Simulation controls through `SIM_COMMAND`, and safety stop and clear (M4)
 - [x] Browser tests (Playwright) and CI for the dashboard (M4)
 - [x] Hosting: operator and viewer tokens with a sign-in screen, Docker image, HTTPS through Caddy (M4)
-- [ ] Decide where to host it and who holds the operator token (all)
+- [x] Host it: an Azure for Students VM behind Caddy with HTTPS ([hosting-azure.md](hosting-azure.md)) (M4)
+- [ ] Agree who holds the operator token; give graders and visitors the viewer token only (all)
 - [ ] Per-person accounts, if the team needs actions recorded by name: a sign-on proxy in front, or users in
   the app (M4)
 
